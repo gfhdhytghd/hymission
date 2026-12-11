@@ -7373,7 +7373,7 @@ void OverviewController::commitOverviewWorkspaceTransition(bool followGesture) {
         if (m_workspaceTransition.tileId && TilesController::get())
             (void)TilesController::get()->activate(transitionMonitor,m_workspaceTransition.tileId,targetWorkspace);
         else
-            transitionMonitor->changeWorkspace(targetWorkspace, true, true, true);
+            transitionMonitor->changeWorkspace(targetWorkspace, static_cast<Monitor::eWorkspaceChangeProps>(Monitor::WORKSPACE_CHANGE_INTERNAL | Monitor::WORKSPACE_CHANGE_NO_MOUSE_MOVE | Monitor::WORKSPACE_CHANGE_NO_FOCUS));
 
         if (oldWorkspace && oldWorkspace != targetWorkspace) {
             for (const auto& window : Desktop::viewState()->windows()) {
@@ -10806,7 +10806,7 @@ bool OverviewController::activateWindowWorkspaceForFocus(const PHLWINDOW& window
             return false;
 
         workspace->rememberFocusedWindow(window);
-        monitor->changeWorkspace(workspace, true, true, true);
+        monitor->changeWorkspace(workspace, static_cast<Monitor::eWorkspaceChangeProps>(Monitor::WORKSPACE_CHANGE_INTERNAL | Monitor::WORKSPACE_CHANGE_NO_MOUSE_MOVE | Monitor::WORKSPACE_CHANGE_NO_FOCUS));
         return true;
     }
 
@@ -10814,7 +10814,7 @@ bool OverviewController::activateWindowWorkspaceForFocus(const PHLWINDOW& window
         return false;
 
     workspace->rememberFocusedWindow(window);
-    monitor->changeWorkspace(workspace, true, true, true);
+    monitor->changeWorkspace(workspace, static_cast<Monitor::eWorkspaceChangeProps>(Monitor::WORKSPACE_CHANGE_INTERNAL | Monitor::WORKSPACE_CHANGE_NO_MOUSE_MOVE | Monitor::WORKSPACE_CHANGE_NO_FOCUS));
     return true;
 }
 

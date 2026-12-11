@@ -338,7 +338,7 @@ int workspaceChange(lua_State* L) {
     auto ws=State::workspaceState()->find(target);
     if (!ws) ws=State::workspaceState()->create(target,mon,true);
     const int before=mouseReleases;
-    mon->changeWorkspace(ws,lua_toboolean(L,2),true);
+    mon->changeWorkspace(ws, static_cast<Monitor::eWorkspaceChangeProps>(Monitor::WORKSPACE_CHANGE_NO_MOUSE_MOVE | (lua_toboolean(L, 2) ? Monitor::WORKSPACE_CHANGE_INTERNAL : Monitor::WORKSPACE_CHANGE_UNKNOWN)));
     lua_pushinteger(L,mouseReleases-before);
     return 1;
 }

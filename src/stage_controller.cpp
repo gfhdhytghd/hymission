@@ -395,7 +395,7 @@ struct StageController::Impl {
     using SurfaceUVFn = void (*)(void*, Render::CRenderContext&, PHLWINDOW, SP<CWLSurfaceResource>, PHLMONITOR, bool, const Vector2D&, const Vector2D&, bool);
     using AddPassFn = void (*)(Render::CRenderContext&, UP<IPassElement>&&);
     using WorkspaceAnimationFn = void (*)(PHLWORKSPACE, Animation::Workspace::eAnimationType, bool, bool, std::optional<std::string>);
-    using ChangeWorkspaceFn = void (*)(Monitor::CMonitor*, const PHLWORKSPACE&, bool, bool, bool);
+    using ChangeWorkspaceFn = void (*)(Monitor::CMonitor*, const PHLWORKSPACE&, Monitor::eWorkspaceChangeProps);
     using SwipeBeginFn = bool (*)(CUnifiedWorkspaceSwipeGesture*, PHLMONITOR);
     using SwipeUpdateFn = void (*)(CUnifiedWorkspaceSwipeGesture*, double);
     using SwipeEndFn = void (*)(CUnifiedWorkspaceSwipeGesture*);
@@ -817,10 +817,10 @@ struct StageController::Impl {
         if (owned)
             workspace->m_renderOffset->setValueAndWarp(Vector2D{});
     }
-    static void changeWorkspaceThunk(Monitor::CMonitor* monitor, const PHLWORKSPACE& workspace, bool internal, bool noMouseMove, bool noFocus) {
+    static void changeWorkspaceThunk(Monitor::CMonitor* monitor, const PHLWORKSPACE& workspace, Monitor::eWorkspaceChangeProps flags) {
         auto* self = instance;
         if (sessionLocked()) {
-            reinterpret_cast<ChangeWorkspaceFn>(self->changeWorkspaceHook->m_original)(monitor, workspace, internal, noMouseMove, noFocus);
+            reinterpret_cast<ChangeWorkspaceFn>(self->changeWorkspaceHook->m_original)(monitor, workspace, flags);
             return;
         }
         if (!self->dropTrace.empty() && self->dropTrace.size() < 24 &&
@@ -835,7 +835,7 @@ struct StageController::Impl {
             self->hoverCenterGuardWorkspace.reset();
         if (monitor->m_activeWorkspace != workspace)
             self->beginCanvasActivation(workspace);
-        reinterpret_cast<ChangeWorkspaceFn>(self->changeWorkspaceHook->m_original)(monitor, workspace, internal, noMouseMove, noFocus);
+        reinterpret_cast<ChangeWorkspaceFn>(self->changeWorkspaceHook->m_original)(monitor, workspace, flags);
         self->restoreCanvasScroll(workspace);
         if (self->enabled && !self->blocked() && !self->syncing) {
             // Finish preparing our transition in the dispatch itself, before a
@@ -1312,7 +1312,7 @@ void StageController::Impl::endSwipe() {
         }
         swipe->target = target;
         swipe->committed = true;
-        monitor->changeWorkspace(target, false, true);
+        monitor->changeWorkspace(target, Monitor::WORKSPACE_CHANGE_NO_MOUSE_MOVE);
         if (!swipe)
             return;
         if (swipe->prepared) {
@@ -1392,6 +1392,7 @@ bool StageController::Impl::installHooks() {
     static_assert(std::is_same_v<SurfaceUVFn, decltype(&surfaceUVThunk)>);
     static_assert(std::is_same_v<AddPassFn, decltype(&addPassThunk)>);
     static_assert(std::is_same_v<WorkspaceAnimationFn, decltype(&workspaceAnimationThunk)>);
+    HYMISSION_NATIVE_HOOK_ABI(ChangeWorkspaceFn, Monitor::CMonitor, Monitor::CMonitor, changeWorkspace);
     static_assert(std::is_same_v<ChangeWorkspaceFn, decltype(&changeWorkspaceThunk)>);
     static_assert(std::is_same_v<SwipeBeginFn, decltype(&swipeBeginThunk)>);
     static_assert(std::is_same_v<BlurFramebufferFn, decltype(&blurFramebufferThunk)>);
@@ -1425,7 +1426,7 @@ bool StageController::Impl::installHooks() {
     const auto addPass = find("addPassElement", "Render::IHyprRenderer::addPassElement(Render::CRenderContext&, Hyprutils::Memory::CUniquePointer<IPassElement>&&)");
     const auto fadeouts = find("renderFadeouts", "Render::IHyprRenderer::renderFadeouts(Render::CRenderContext&, Hyprutils::Memory::CSharedPointer<Monitor::CMonitor>, Desktop::eFadeoutPlane, Hyprutils::Memory::CSharedPointer<Workspace::CHLWorkspace>)");
     const auto workspaceAnimation = find("startAnimation", "Animation::Workspace::startAnimation(Hyprutils::Memory::CSharedPointer<Workspace::CHLWorkspace>, Animation::Workspace::eAnimationType, bool, bool, std::optional<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > >)");
-    const auto changeWorkspace = find("changeWorkspace", "Monitor::CMonitor::changeWorkspace(Hyprutils::Memory::CSharedPointer<Workspace::CHLWorkspace> const&, bool, bool, bool)");
+    const auto changeWorkspace = find("changeWorkspace", "Monitor::CMonitor::changeWorkspace(Hyprutils::Memory::CSharedPointer<Workspace::CHLWorkspace> const&, Monitor::eWorkspaceChangeProps)");
     renderWindow = reinterpret_cast<RenderWindowFn>(find("renderWindow", "Render::IHyprRenderer::renderWindow(Render::CRenderContext&, Hyprutils::Memory::CSharedPointer<Desktop::View::CWindow>, Hyprutils::Memory::CSharedPointer<Monitor::CMonitor>, Render::SWindowRenderPresentation const&, std::chrono::time_point<std::chrono::_V2::steady_clock, std::chrono::duration<long, std::ratio<1l, 1000000000l> > > const&, bool, Render::eRenderPassMode, bool, bool)"));
     shouldBlur = reinterpret_cast<ShouldBlurFn>(find("shouldBlur", "Desktop::View::CWindow::shouldBlur(Render::SWindowRenderPresentation const&) const"));
     if (area && drag && windowFocus && scrollFocus && hit && rounding && surfaceBox && surfaceVisible && surfaceUV && addPass && fadeouts && workspaceAnimation && changeWorkspace && renderWindow && shouldBlur && g_pHyprOpenGL) {
@@ -2860,7 +2861,7 @@ void StageController::Impl::activate(const PHLWORKSPACE& workspace, bool cardCli
     }
     const bool switched = monitor->m_activeWorkspace != workspace;
     Desktop::focusState()->rawMonitorFocus(monitor);
-    monitor->changeWorkspace(workspace, false, true);
+    monitor->changeWorkspace(workspace, Monitor::WORKSPACE_CHANGE_NO_MOUSE_MOVE);
     if (cardClick && switched && scrollingWorkspace(workspace) && setting("stage_click_hover_recenter_guard", 1)) {
         hoverCenterGuardWorkspace = workspace;
         hoverCenterGuardX = g_pInputManager->getMouseCoordsInternal().x;
