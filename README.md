@@ -57,7 +57,7 @@ See the [compatibility record](docs/compatibility/hyprland-master.md) for the
 tested revisions, the hook ABI checks and runtime evidence limits.
 
 The flake on `hyprland-master` follows official `main`. It currently locks
-`df40c0bd2c7c1dfa2cfd77e91c0f561500fdcc01` (aquamarine `a0228bb8`).
+`9728a2f9a925dd06e74503be9fd74493eb39cafe` (aquamarine `409a2438`).
 To check the latest `main`:
 
 ```sh
