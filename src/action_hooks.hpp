@@ -6,7 +6,7 @@
 #include "overview_controller.hpp"
 
 #include <hyprland/src/config/shared/actions/ConfigActions.hpp>
-#include <hyprland/src/managers/fullscreen/FullscreenController.hpp>
+#include <hyprland/src/fullscreen/FullscreenController.hpp>
 #include <hyprland/src/desktop/state/FocusState.hpp>
 #include <hyprland/src/plugins/PluginAPI.hpp>
 

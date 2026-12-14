@@ -39,7 +39,7 @@ inline hymission::OwnerBinding<WP<Config::IConfigManager>> g_configManager;
 inline CHyprSignalListener g_configPreReload;
 
 wl_event_loop* hymission::hyprlandEventLoop() {
-    return g_pCompositor ? g_pCompositor->m_wlEventLoop : nullptr;
+    return Core::compositor() ? Core::compositor()->m_wlEventLoop : nullptr;
 }
 
 namespace {
@@ -705,8 +705,8 @@ APICALL EXPORT void PLUGIN_EXIT() {
     // The pass survives endRender until the next beginRender. Its smart-pointer
     // deleters can live in this DSO even for native pass element types. Destroy
     // them before dlclose, while both the code and controller callbacks exist.
-    if (g_pHyprRenderer)
-        g_pHyprRenderer->context().m_pass.clear();
+    if (Render::renderer())
+        Render::renderer()->context().m_pass.clear();
     if (g_stageRegionCommand) {
         HyprlandAPI::unregisterHyprCtlCommand(g_pluginHandle, g_stageRegionCommand);
         g_stageRegionCommand.reset();
@@ -731,8 +731,8 @@ APICALL EXPORT void PLUGIN_EXIT() {
         g_captureInputCommand.reset();
     }
     g_overviewController.reset();
-    if (g_pHyprRenderer)
-        g_pHyprRenderer->context().m_pass.clear();
+    if (Render::renderer())
+        Render::renderer()->context().m_pass.clear();
     // Last, after every controller: no queued readiness callback (plugin code)
     // may stay queued past dlclose.
     hymission::finishWorkspaceReadiness();

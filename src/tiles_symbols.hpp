@@ -1,6 +1,6 @@
 #pragma once
 #include <string_view>
-// Exact development signatures, audited against ab614189. No prefix matching.
+// Exact development signatures for Hyprland eccffbcc. No prefix matching.
 namespace hymission::tiles::symbols {
 inline std::string_view lookup(std::string_view key) {
     if (key == "recheckWorkArea") return "Layout::CSpace::recheckWorkArea()";
@@ -25,11 +25,11 @@ inline std::string_view lookup(std::string_view key) {
     if (key == "moveInDirection") return "Config::Actions::moveInDirection(Math::eDirection, std::optional<Hyprutils::Memory::CSharedPointer<Desktop::View::CWindow> >)";
     if (key == "moveWorkspaceToMonitor") return "State::Workspace::CPlacementController::moveWorkspaceToMonitor(Hyprutils::Memory::CSharedPointer<Workspace::CHLWorkspace>, Hyprutils::Memory::CSharedPointer<Monitor::CMonitor>, bool, bool, bool) const";
     if (key == "swapActiveWorkspaces") return "State::Workspace::CPlacementController::swapActiveWorkspaces(Hyprutils::Memory::CSharedPointer<Monitor::CMonitor>, Hyprutils::Memory::CSharedPointer<Monitor::CMonitor>) const";
-    if (key == "begin") return "CUnifiedWorkspaceSwipeGesture::begin(Hyprutils::Memory::CSharedPointer<Monitor::CMonitor>)";
-    if (key == "update") return "CUnifiedWorkspaceSwipeGesture::update(double)";
-    if (key == "end") return "CUnifiedWorkspaceSwipeGesture::end()";
-    if (key == "cancel") return "CUnifiedWorkspaceSwipeGesture::cancel()";
-    if (key == "mouseMoveUnified") return "CInputManager::mouseMoveUnified(unsigned int, bool, bool, std::optional<Hyprutils::Math::Vector2D>, bool)";
+    if (key == "begin") return "Input::CUnifiedWorkspaceSwipeGesture::begin(Hyprutils::Memory::CSharedPointer<Monitor::CMonitor>)";
+    if (key == "update") return "Input::CUnifiedWorkspaceSwipeGesture::update(double)";
+    if (key == "end") return "Input::CUnifiedWorkspaceSwipeGesture::end()";
+    if (key == "cancel") return "Input::CUnifiedWorkspaceSwipeGesture::cancel()";
+    if (key == "mouseMoveUnified") return "Input::CInputManager::mouseMoveUnified(unsigned int, bool, bool, std::optional<Hyprutils::Math::Vector2D>, bool)";
     if (key == "hasFullscreenWorkspace") return "Fullscreen::CFullscreenController::hasFullscreen(Hyprutils::Memory::CSharedPointer<Workspace::CHLWorkspace>, std::optional<bool>)";
     if (key == "fullscreenModesWorkspace") return "Fullscreen::CFullscreenController::getFullscreenModes(Hyprutils::Memory::CSharedPointer<Workspace::CHLWorkspace>, std::optional<bool>)";
     if (key == "fullscreenWindowWorkspace") return "Fullscreen::CFullscreenController::getFullscreenWindow(Hyprutils::Memory::CSharedPointer<Workspace::CHLWorkspace>, std::optional<bool>)";

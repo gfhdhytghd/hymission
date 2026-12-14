@@ -2,7 +2,6 @@
 
 #include "hook_broker.hpp"
 #include "idle_task.hpp"
-struct SEventLoopDoLaterLock;
 
 #include "workspace_key.hpp"
 #include <hyprland/src/desktop/view/window/WindowPresentation.hpp>
@@ -39,9 +38,9 @@ struct SEventLoopDoLaterLock;
 #include <hyprland/src/layout/algorithm/TiledAlgorithm.hpp>
 #include <hyprland/src/layout/space/Space.hpp>
 #include <hyprland/src/layout/supplementary/WorkspaceAlgoMatcher.hpp>
-#include <hyprland/src/managers/fullscreen/FullscreenController.hpp>
-#include <hyprland/src/managers/input/trackpad/GestureTypes.hpp>
-#include <hyprland/src/managers/input/trackpad/gestures/ITrackpadGesture.hpp>
+#include <hyprland/src/fullscreen/FullscreenController.hpp>
+#include <hyprland/src/input/trackpad/GestureTypes.hpp>
+#include <hyprland/src/input/trackpad/gestures/ITrackpadGesture.hpp>
 #include <hyprland/src/plugins/HookSystem.hpp>
 #include <hyprland/src/plugins/PluginAPI.hpp>
 #include <hyprland/src/render/Framebuffer.hpp>
@@ -53,7 +52,9 @@ struct SEventLoopDoLaterLock;
 #include "overview_logic.hpp"
 #include "stage_logic.hpp"
 
-class CEventLoopTimer;
+namespace EventLoop {
+    class CEventLoopTimer;
+}
 struct wl_event_source;
 
 namespace hymission {
@@ -1010,10 +1011,10 @@ class OverviewController {
     long                      m_damageTrackingBackup = 2;
     bool                      m_animationsEnabledOverridden = false;
     long                      m_animationsEnabledBackup = 1;
-    SP<CEventLoopTimer>       m_animationsEnabledRestoreTimer;
-    SP<CEventLoopTimer>       m_toggleSwitchReleasePollTimer;
-    SP<CEventLoopTimer>       m_pickLetterPrefixTimer;
-    SP<CEventLoopTimer>       m_stripRefreshTimer;
+    SP<EventLoop::CEventLoopTimer>       m_animationsEnabledRestoreTimer;
+    SP<EventLoop::CEventLoopTimer>       m_toggleSwitchReleasePollTimer;
+    SP<EventLoop::CEventLoopTimer>       m_pickLetterPrefixTimer;
+    SP<EventLoop::CEventLoopTimer>       m_stripRefreshTimer;
     std::unordered_map<PHLWINDOW, std::uint64_t> m_windowMruSerials;
     std::uint64_t            m_nextWindowMruSerial = 1;
     bool                      m_deactivatePending = false;
@@ -1059,7 +1060,7 @@ class OverviewController {
     StripPreviewContext      m_stripPreviewContext;
     std::vector<HiddenStripLayerProxy> m_hiddenStripLayerProxies;
     DeferredSnapshotRefresh m_hiddenStripProxyRefresh;
-    SP<CEventLoopTimer> m_hiddenStripProxyRefreshTimer;
+    SP<EventLoop::CEventLoopTimer> m_hiddenStripProxyRefreshTimer;
     bool                     m_applyingWorkspaceTransitionCommit = false;
     bool                     m_applyingThumbnailNewWindowPlacement = false;
     bool                     m_rebuildVisibleStateAfterWorkspaceTransitionCommit = false;
@@ -1073,7 +1074,7 @@ class OverviewController {
     std::size_t              m_stripSnapshotRenderDepth = 0;
     std::size_t              m_externalRawWindowRenderDepth = 0;
     std::string              m_externalRawWindowRenderToken;
-    SP<CEventLoopTimer>      m_externalRawWindowRenderTimer;
+    SP<EventLoop::CEventLoopTimer>      m_externalRawWindowRenderTimer;
     std::string              m_externalCaptureInputToken;
     std::chrono::steady_clock::time_point m_externalCaptureInputSuppressUntil = {};
     bool                     m_stripSnapshotsDirty = false;

@@ -45,12 +45,12 @@
 
 #define private public
 #include <hyprland/src/layout/algorithm/tiled/scrolling/ScrollingAlgorithm.hpp>
-#include <hyprland/src/managers/input/trackpad/TrackpadGestures.hpp>
+#include <hyprland/src/input/trackpad/TrackpadGestures.hpp>
 #undef private
 
 #include <hyprland/src/Compositor.hpp>
 #include <hyprland/src/state/MonitorState.hpp>
-#include <hyprland/src/state/WorkspaceState.hpp>
+#include <hyprland/src/state/workspace/State.hpp>
 #include <hyprland/src/desktop/state/GlobalWindowController.hpp>
 #include <hyprland/src/desktop/state/ViewState.hpp>
 #include <hyprland/src/desktop/state/WindowState.hpp>
@@ -73,21 +73,21 @@
 #include <hyprland/src/helpers/time/Time.hpp>
 #include <hyprland/src/layout/LayoutManager.hpp>
 #include <hyprland/src/animation/AnimationManager.hpp>
-#include <hyprland/src/managers/fullscreen/FullscreenController.hpp>
+#include <hyprland/src/fullscreen/FullscreenController.hpp>
 #include <hyprland/src/pointer/PointerManager.hpp>
 #include <hyprland/src/pointer/cursor/CursorManager.hpp>
 #include <hyprland/src/keybinds/Resolver.hpp>
 #include <hyprland/src/config/shared/actions/ConfigActions.hpp>
-#include <hyprland/src/managers/SeatManager.hpp>
-#include <hyprland/src/managers/SessionLockManager.hpp>
+#include <hyprland/src/seat/SeatManager.hpp>
+#include <hyprland/src/sessionLock/SessionLockManager.hpp>
 #include <hyprland/src/ipc/s2/S2.hpp>
-#include <hyprland/src/managers/eventLoop/EventLoopManager.hpp>
-#include <hyprland/src/managers/eventLoop/EventLoopTimer.hpp>
-#include <hyprland/src/managers/input/InputManager.hpp>
-#include <hyprland/src/managers/input/trackpad/gestures/ITrackpadGesture.hpp>
-#include <hyprland/src/managers/input/trackpad/gestures/ScrollMoveGesture.hpp>
-#include <hyprland/src/managers/input/trackpad/gestures/WorkspaceSwipeGesture.hpp>
-#include <hyprland/src/managers/input/UnifiedWorkspaceSwipeGesture.hpp>
+#include <hyprland/src/eventLoop/EventLoopManager.hpp>
+#include <hyprland/src/eventLoop/EventLoopTimer.hpp>
+#include <hyprland/src/input/InputManager.hpp>
+#include <hyprland/src/input/trackpad/gestures/ITrackpadGesture.hpp>
+#include <hyprland/src/input/trackpad/gestures/ScrollMoveGesture.hpp>
+#include <hyprland/src/input/trackpad/gestures/WorkspaceSwipeGesture.hpp>
+#include <hyprland/src/input/UnifiedWorkspaceSwipeGesture.hpp>
 #include <hyprland/src/protocols/core/Compositor.hpp>
 #include <hyprland/src/protocols/LayerShell.hpp>
 #include <hyprland/src/render/GLRenderer.hpp>
@@ -112,7 +112,7 @@ namespace hymission {
 
 
 bool sessionLocked() {
-    return sessionLocked(g_pSessionLockManager.get());
+    return sessionLocked(SessionLock::mgr().get());
 }
 
 namespace {
@@ -140,7 +140,6 @@ std::string searchHelperPath() {
 }
 } // namespace
 
-using Render::GL::g_pHyprOpenGL;
 class OverviewOverlayPassElement final : public IPassElement {
   public:
     OverviewOverlayPassElement(OverviewController* controller, const PHLMONITOR& monitor) : m_controller(controller), m_monitor(monitor) {
@@ -214,7 +213,7 @@ class OverviewShadowPassElement final : public IPassElement {
 
     std::vector<UP<IPassElement>> draw(Render::CRenderContext& ctx) override {
         RenderContextScope contextScope{ctx};
-        if (!g_pHyprOpenGL || m_box.width < 1 || m_box.height < 1 || m_range <= 0 || m_alpha <= 0.001F)
+        if (!Render::GL::gl() || m_box.width < 1 || m_box.height < 1 || m_range <= 0 || m_alpha <= 0.001F)
             return {};
 
         auto& state = renderContext().m_data;
@@ -243,11 +242,11 @@ class OverviewShadowPassElement final : public IPassElement {
             // while overview surfaces retain their displayed corner radius.
             const auto nativeRadius = m_cutoutRadius / (state.pMonitor->m_scale * scale);
             StageController::withWindowRounding(window, nativeRadius, [&] {
-                g_pHyprOpenGL->renderRoundedShadow(renderContext(), nativeBox, m_round, m_roundingPower, m_range,
+                Render::GL::gl()->renderRoundedShadow(renderContext(), nativeBox, m_round, m_roundingPower, m_range,
                     Config::CGradientValueData{m_color}, m_alpha, window->presentation().renderPresentation());
             });
         } else
-            g_pHyprOpenGL->renderRoundedShadow(renderContext(), m_box, m_round, m_roundingPower, m_range,
+            Render::GL::gl()->renderRoundedShadow(renderContext(), m_box, m_round, m_roundingPower, m_range,
                 Config::CGradientValueData{m_color}, m_alpha,
                 state.currentWindow ? state.currentWindow->presentation().renderPresentation() : Render::SWindowRenderPresentation{});
         return {};
@@ -395,7 +394,7 @@ class ScopedFlag {
 };
 
 std::vector<PHLWORKSPACE> workspaceStateWorkspaces() {
-    return ::State::workspaceState() ? ::State::workspaceState()->workspacesCopy() : std::vector<PHLWORKSPACE>{};
+    return ::State::Workspace::state() ? ::State::Workspace::state()->workspacesCopy() : std::vector<PHLWORKSPACE>{};
 }
 
 bool isWindowFadingOut(const PHLWINDOW&) {
@@ -454,7 +453,7 @@ void moveWindowToWorkspaceForThumbnailDrop(const PHLWINDOW& window, const PHLWOR
     if (window->grouping().group())
         window->grouping().group()->updateWorkspace(workspace);
 
-    g_layoutManager->newTarget(window->layoutTarget(), workspace->space());
+    Layout::mgr()->newTarget(window->layoutTarget(), workspace->space());
 
     if (fullscreen)
         Fullscreen::controller()->setFullscreenMode(window, fullscreenMode);
@@ -511,28 +510,28 @@ CHyprColor colorWithAlphaMultiplier(const CHyprColor& color, double multiplier) 
 }
 
 // Shared "create-once, reschedule after" boilerplate for one-shot timers owned
-// by a single SP<CEventLoopTimer> member.
-void armOrRescheduleTimer(SP<CEventLoopTimer>& timer, std::chrono::milliseconds timeout,
-                           std::function<void(SP<CEventLoopTimer> self, void* data)> onFire) {
-    if (!g_pEventLoopManager)
+// by a single SP<EventLoop::CEventLoopTimer> member.
+void armOrRescheduleTimer(SP<EventLoop::CEventLoopTimer>& timer, std::chrono::milliseconds timeout,
+                           std::function<void(SP<EventLoop::CEventLoopTimer> self, void* data)> onFire) {
+    if (!EventLoop::mgr())
         return;
 
     if (!timer) {
-        timer = makeShared<CEventLoopTimer>(timeout, std::move(onFire), nullptr);
-        g_pEventLoopManager->addTimer(timer);
+        timer = makeShared<EventLoop::CEventLoopTimer>(timeout, std::move(onFire), nullptr);
+        EventLoop::mgr()->addTimer(timer);
         return;
     }
 
     timer->updateTimeout(timeout);
 }
 
-void cancelAndClearTimer(SP<CEventLoopTimer>& timer) {
+void cancelAndClearTimer(SP<EventLoop::CEventLoopTimer>& timer) {
     if (!timer)
         return;
 
     timer->cancel();
-    if (g_pEventLoopManager)
-        g_pEventLoopManager->removeTimer(timer);
+    if (EventLoop::mgr())
+        EventLoop::mgr()->removeTimer(timer);
     timer.reset();
 }
 
@@ -762,7 +761,7 @@ bool keyboardHasPressedKeysym(const SP<IKeyboard>& keyboard, xkb_keysym_t target
 
 template <typename Predicate>
 bool anyKeyboardWithState(Predicate&& predicate) {
-    for (const auto& candidate : g_pInputManager->m_keyboards) {
+    for (const auto& candidate : Input::mgr()->m_keyboards) {
         if (!candidate || !candidate->m_xkbState)
             continue;
 
@@ -1086,14 +1085,14 @@ Rect rectToMonitorRenderLocal(const Rect& rect, const PHLMONITOR& monitor) {
 }
 
 SP<Render::IFramebuffer> createFramebuffer(const std::string& name) {
-    return g_pHyprRenderer ? g_pHyprRenderer->createFB(name) : nullptr;
+    return Render::renderer() ? Render::renderer()->createFB(name) : nullptr;
 }
 
 SP<Render::IFramebuffer> layerFramebufferFor(const PHLLS& layer) {
-    if (!layer || !g_pHyprRenderer)
+    if (!layer || !Render::renderer())
         return nullptr;
 
-    return g_pHyprRenderer->makeSnapshotFB(layer);
+    return Render::renderer()->makeSnapshotFB(layer);
 }
 
 void setTextureLinearFiltering(const SP<Render::ITexture>& texture) {
@@ -1195,7 +1194,7 @@ bool blitFramebufferRegion(Render::IFramebuffer& sourceFramebuffer, Render::IFra
 
 bool renderTextureIntoFramebuffer(const PHLMONITOR& monitor, const SP<Render::IFramebuffer>& targetFramebuffer, const SP<Render::ITexture>& texture,
                                   const CBox& destinationBox, std::optional<eTransform> textureTransform = std::nullopt) {
-    if (!monitor || !g_pHyprRenderer || !g_pHyprOpenGL || !texture || !targetFramebuffer || !targetFramebuffer->isAllocated())
+    if (!monitor || !Render::renderer() || !Render::GL::gl() || !texture || !targetFramebuffer || !targetFramebuffer->isAllocated())
         return false;
 
     setTextureLinearFiltering(texture);
@@ -1203,12 +1202,12 @@ bool renderTextureIntoFramebuffer(const PHLMONITOR& monitor, const SP<Render::IF
 
     const bool previousBlockScreenShader = renderContext().m_data.blockScreenShader;
     CRegion     fakeDamage{0, 0, targetFramebuffer->m_size.x, targetFramebuffer->m_size.y};
-    if (!g_pHyprRenderer->beginFullFakeRender(monitor, fakeDamage, targetFramebuffer)) {
+    if (!Render::renderer()->beginFullFakeRender(monitor, fakeDamage, targetFramebuffer)) {
         renderContext().m_data.blockScreenShader = previousBlockScreenShader;
         return false;
     }
 
-    g_pHyprRenderer->setViewport(0, 0, static_cast<int>(std::lround(targetFramebuffer->m_size.x)),
+    Render::renderer()->setViewport(0, 0, static_cast<int>(std::lround(targetFramebuffer->m_size.x)),
                                  static_cast<int>(std::lround(targetFramebuffer->m_size.y)));
     renderContext().m_data.blockScreenShader = true;
     // Match Hyprland's own arbitrary-size framebuffer path (getBackground):
@@ -1217,14 +1216,14 @@ bool renderTextureIntoFramebuffer(const PHLMONITOR& monitor, const SP<Render::IF
     // 90-degree output constrains the copy to a width/height-swapped scissor.
     renderContext().m_data.fbSize = targetFramebuffer->m_size;
     renderContext().m_data.transformDamage = false;
-    g_pHyprRenderer->setProjectionType(renderContext(), Render::RPT_EXPORT);
-    g_pHyprRenderer->draw(renderContext(), CClearPassElement::SClearData{.color = CHyprColor{0.0, 0.0, 0.0, 0.0}}, fakeDamage);
+    Render::renderer()->setProjectionType(renderContext(), Render::RPT_EXPORT);
+    Render::renderer()->draw(renderContext(), CClearPassElement::SClearData{.color = CHyprColor{0.0, 0.0, 0.0, 0.0}}, fakeDamage);
     const auto previousTextureTransform = texture->m_transform;
     if (textureTransform)
         texture->m_transform = *textureTransform;
-    g_pHyprOpenGL->renderTexture(renderContext(), texture, destinationBox, {.a = 1.0F});
+    Render::GL::gl()->renderTexture(renderContext(), texture, destinationBox, {.a = 1.0F});
     texture->m_transform = previousTextureTransform;
-    g_pHyprRenderer->endRender();
+    Render::renderer()->endRender();
     renderContext().m_data.blockScreenShader = previousBlockScreenShader;
     return true;
 }
@@ -1292,7 +1291,7 @@ GLuint compileShaderStage(GLenum type, const char* source) {
     std::string infoLog(std::max(1, infoLogLength), '\0');
     glGetShaderInfoLog(shader, infoLogLength, nullptr, infoLog.data());
     glDeleteShader(shader);
-    if (Log::logger)
+    if (Log::logger())
         LOG(Log::ERR, "[hymission] gaussian blur shader compile failed: " + infoLog);
     return 0;
 }
@@ -1305,10 +1304,10 @@ bool ensureGaussianBlurPipeline() {
         return false; // the blur shaders are GLES 3.2
     if (pipeline.failed)
         return false;
-    if (!g_pHyprRenderer)
+    if (!Render::renderer())
         return false;
 
-    g_pHyprOpenGL->makeEGLCurrent();
+    Render::GL::gl()->makeEGLCurrent();
 
     static constexpr char kVertexSource[] = R"(#version 320 es
 precision highp float;
@@ -1359,7 +1358,7 @@ void main() {
         glGetProgramiv(pipeline.program, GL_INFO_LOG_LENGTH, &infoLogLength);
         std::string infoLog(std::max(1, infoLogLength), '\0');
         glGetProgramInfoLog(pipeline.program, infoLogLength, nullptr, infoLog.data());
-        if (Log::logger)
+        if (Log::logger())
             LOG(Log::ERR, "[hymission] gaussian blur shader link failed: " + infoLog);
         glDeleteProgram(pipeline.program);
         pipeline.program = 0;
@@ -1400,8 +1399,8 @@ void destroyGaussianBlurPipeline() {
     if (!pipeline.ready && !pipeline.failed && pipeline.program == 0 && pipeline.vao == 0 && pipeline.vbo == 0 && pipeline.vertexShader == 0 && pipeline.fragmentShader == 0)
         return;
 
-    if (g_pHyprRenderer)
-        g_pHyprOpenGL->makeEGLCurrent();
+    if (Render::renderer())
+        Render::GL::gl()->makeEGLCurrent();
 
     if (pipeline.vbo)
         glDeleteBuffers(1, &pipeline.vbo);
@@ -1487,10 +1486,10 @@ bool renderGaussianBlurPass(Render::IFramebuffer& sourceFramebuffer, Render::IFr
 }
 
 bool buildBlurredProxyFramebuffers(const SP<Render::IFramebuffer>& sourceFramebuffer, const std::array<SP<Render::IFramebuffer>, 4>& blurredFramebuffers) {
-    if (!g_pHyprRenderer || !sourceFramebuffer || !sourceFramebuffer->isAllocated())
+    if (!Render::renderer() || !sourceFramebuffer || !sourceFramebuffer->isAllocated())
         return false;
 
-    g_pHyprOpenGL->makeEGLCurrent();
+    Render::GL::gl()->makeEGLCurrent();
 
     const int framebufferWidth = static_cast<int>(std::lround(sourceFramebuffer->m_size.x));
     const int framebufferHeight = static_cast<int>(std::lround(sourceFramebuffer->m_size.y));
@@ -2473,7 +2472,7 @@ bool OverviewController::initialize() {
             if (!owned) {
                 // Keep the existing fallback for a press whose button code was
                 // unusable, provided Hyprland has no native press to release.
-                if (!isVisible() || (copiedEvent.button == BTN_LEFT && m_primaryButtonPressed && !g_pInputManager->hasHeldButtons()))
+                if (!isVisible() || (copiedEvent.button == BTN_LEFT && m_primaryButtonPressed && !Input::mgr()->hasHeldButtons()))
                     info.cancelled |= handleMouseButton(copiedEvent);
                 return;
             }
@@ -2482,7 +2481,7 @@ bool OverviewController::initialize() {
             // The bus event does not identify the pointer. A native press on
             // another pointer may share this button code, so let Hyprland
             // match the release whenever it is tracking any held button.
-            if (!g_pInputManager->hasHeldButtons())
+            if (!Input::mgr()->hasHeldButtons())
                 info.cancelled = true;
             return;
         }
@@ -2522,9 +2521,9 @@ bool OverviewController::initialize() {
         if (handleTouchUp(ITouch::SUpEvent{.timeMs = event.timeMs, .touchID = event.touchID}, true))
             info.cancelled = true;
     });
-    if (g_pSessionLockManager) {
-        m_sessionLockListener = g_pSessionLockManager->m_events.lock.listen([this] { handleSessionLock(); });
-        m_sessionUnlockListener = g_pSessionLockManager->m_events.unlock.listen([this] {
+    if (SessionLock::mgr()) {
+        m_sessionLockListener = SessionLock::mgr()->m_events.lock.listen([this] { handleSessionLock(); });
+        m_sessionUnlockListener = SessionLock::mgr()->m_events.unlock.listen([this] {
             if (isVisible())
                 scheduleVisibleStateRebuild();
         });
@@ -2616,12 +2615,12 @@ bool OverviewController::shouldUseRecentWindowOrdering(const State& state) const
 }
 
 SP<IKeyboard> OverviewController::inputKeyboardWithState() const {
-    for (const auto& candidate : g_pInputManager->m_keyboards) {
+    for (const auto& candidate : Input::mgr()->m_keyboards) {
         if (candidate && candidate->m_active && candidate->m_xkbState)
             return candidate;
     }
 
-    for (const auto& candidate : g_pInputManager->m_keyboards) {
+    for (const auto& candidate : Input::mgr()->m_keyboards) {
         if (candidate && candidate->m_xkbState)
             return candidate;
     }
@@ -2728,13 +2727,13 @@ void OverviewController::scheduleToggleSwitchReleasePoll() {
     if (sessionLocked())
         return;
 
-    if (!g_pEventLoopManager)
+    if (!EventLoop::mgr())
         return;
 
     if (!m_toggleSwitchReleasePollTimer) {
-        m_toggleSwitchReleasePollTimer = makeShared<CEventLoopTimer>(
+        m_toggleSwitchReleasePollTimer = makeShared<EventLoop::CEventLoopTimer>(
             TOGGLE_SWITCH_RELEASE_POLL_INTERVAL,
-            [this](SP<CEventLoopTimer> self, void*) {
+            [this](SP<EventLoop::CEventLoopTimer> self, void*) {
                 if (sessionLocked()) {
                     self->updateTimeout(std::nullopt);
                     return;
@@ -2750,7 +2749,7 @@ void OverviewController::scheduleToggleSwitchReleasePoll() {
                 self->updateTimeout(TOGGLE_SWITCH_RELEASE_POLL_INTERVAL);
             },
             nullptr);
-        g_pEventLoopManager->addTimer(m_toggleSwitchReleasePollTimer);
+        EventLoop::mgr()->addTimer(m_toggleSwitchReleasePollTimer);
         return;
     }
 
@@ -2762,8 +2761,8 @@ void OverviewController::clearToggleSwitchReleasePollTimer() {
         return;
 
     m_toggleSwitchReleasePollTimer->cancel();
-    if (g_pEventLoopManager)
-        g_pEventLoopManager->removeTimer(m_toggleSwitchReleasePollTimer);
+    if (EventLoop::mgr())
+        EventLoop::mgr()->removeTimer(m_toggleSwitchReleasePollTimer);
     m_toggleSwitchReleasePollTimer.reset();
 }
 
@@ -3005,7 +3004,7 @@ std::string OverviewController::handleRawWindowRenderCommand(const std::string& 
 
         m_externalRawWindowRenderToken = token;
         ++m_externalRawWindowRenderDepth;
-        armOrRescheduleTimer(m_externalRawWindowRenderTimer, RAW_WINDOW_RENDER_TIMEOUT, [this](SP<CEventLoopTimer>, void*) {
+        armOrRescheduleTimer(m_externalRawWindowRenderTimer, RAW_WINDOW_RENDER_TIMEOUT, [this](SP<EventLoop::CEventLoopTimer>, void*) {
             clearRawWindowRender();
         });
         return "ok\n";
@@ -3183,7 +3182,7 @@ void OverviewController::handleMouseMove() {
     if (m_pressedWindowIndex || m_draggedWindowIndex) {
         updateHoveredFromPointer(false, false, false, false, "mouse-move-drag");
 
-        const Vector2D pointer = g_pInputManager->getMouseCoordsInternal();
+        const Vector2D pointer = Input::mgr()->getMouseCoordsInternal();
         if (!m_draggedWindowIndex && m_pressedWindowIndex && *m_pressedWindowIndex < m_state.windows.size()) {
             const double distance = std::hypot(pointer.x - m_pressedWindowPointer.x, pointer.y - m_pressedWindowPointer.y);
             if (distance >= 14.0) {
@@ -3347,7 +3346,7 @@ bool OverviewController::handleMouseButton(const IPointer::SButtonEvent& event) 
         m_primaryButtonPressed = false;
 
     const auto cachedHoveredStripIndex = m_state.hoveredStripIndex;
-    const Vector2D pointerBeforeUpdate = g_pInputManager->getMouseCoordsInternal();
+    const Vector2D pointerBeforeUpdate = Input::mgr()->getMouseCoordsInternal();
     updateHoveredFromPointer(false, false, false, false, "mouse-button-refresh");
     const auto effectiveHoveredStripIndex = m_state.hoveredStripIndex ? m_state.hoveredStripIndex : cachedHoveredStripIndex;
     const auto effectiveHoveredIndex = m_state.hoveredIndex;
@@ -3553,7 +3552,7 @@ bool OverviewController::handleMouseButton(const IPointer::SButtonEvent& event) 
         m_queuedOverviewLiveFocusTarget.reset();
         m_queuedOverviewLiveFocusSyncScrollingSpot = false;
         m_pressedWindowIndex = pressedWindowIndex;
-        m_pressedWindowPointer = g_pInputManager->getMouseCoordsInternal();
+        m_pressedWindowPointer = Input::mgr()->getMouseCoordsInternal();
         latchHoverSelectionAnchor(m_pressedWindowPointer);
         updateSelectedWindowLayout(previousSelectedWindow);
         damageOwnedMonitors();
@@ -3583,7 +3582,7 @@ bool OverviewController::handleMouseAxis(const IPointer::SAxisEvent& event) {
         return true;
 
     if (collapsedGroupScrollEnabled()) {
-        const Vector2D pointer = g_pInputManager->getMouseCoordsInternal();
+        const Vector2D pointer = Input::mgr()->getMouseCoordsInternal();
         const auto index = hitTestTarget(pointer.x, pointer.y);
         if (index && *index < m_state.windows.size()) {
             const auto& managed = m_state.windows[*index];
@@ -3779,7 +3778,7 @@ bool OverviewController::ensureSearchInputFocus() {
         notifySearchFailureOnce("[hymission] search input helper timed out waiting for keyboard focus");
         return false;
     }
-    if (!g_pSeatManager)
+    if (!Seat::mgr())
         return false;
 
     for (const auto& layer : Desktop::viewState()->layers()) {
@@ -3789,18 +3788,18 @@ bool OverviewController::ensureSearchInputFocus() {
         const auto surface = resource ? resource->m_surface.lock() : nullptr;
         if (!surface)
             continue;
-        if (g_pSeatManager->m_state.keyboardFocus.lock() != surface)
+        if (Seat::mgr()->m_state.keyboardFocus.lock() != surface)
             Desktop::focusState()->rawSurfaceFocus(surface);
-        if (g_pSeatManager->m_state.keyboardFocus.lock() != surface)
+        if (Seat::mgr()->m_state.keyboardFocus.lock() != surface)
             return false;
         for (const auto& key : m_searchPendingKeys) {
-            g_pSeatManager->sendKeyboardMods(key.depressed, key.latched, key.locked, key.group);
-            g_pSeatManager->sendKeyboardKey(key.event.timeMs, key.event.keycode, key.event.state);
+            Seat::mgr()->sendKeyboardMods(key.depressed, key.latched, key.locked, key.group);
+            Seat::mgr()->sendKeyboardKey(key.event.timeMs, key.event.keycode, key.event.state);
         }
         if (!m_searchPendingKeys.empty()) {
             if (const auto keyboard = inputKeyboardWithState(); keyboard && keyboard->m_xkbState) {
                 auto* state = keyboard->m_xkbState;
-                g_pSeatManager->sendKeyboardMods(
+                Seat::mgr()->sendKeyboardMods(
                     xkb_state_serialize_mods(state, XKB_STATE_MODS_DEPRESSED),
                     xkb_state_serialize_mods(state, XKB_STATE_MODS_LATCHED),
                     xkb_state_serialize_mods(state, XKB_STATE_MODS_LOCKED),
@@ -3872,7 +3871,7 @@ bool OverviewController::startSearchInput() {
     m_searchNormalizedQuery.clear();
     clearPickLabelPrefixState();
 
-    auto* loop = g_pCompositor && g_pCompositor->m_wlDisplay ? wl_display_get_event_loop(g_pCompositor->m_wlDisplay) : nullptr;
+    auto* loop = Core::compositor() && Core::compositor()->m_wlDisplay ? wl_display_get_event_loop(Core::compositor()->m_wlDisplay) : nullptr;
     if (!loop) {
         stopSearchInput();
         return false;
@@ -3919,7 +3918,7 @@ void OverviewController::stopSearchInput(bool clearSearchState) {
         m_searchInputFd = -1;
     }
     if (m_searchInputPid > 0) {
-        auto* loop = g_pCompositor && g_pCompositor->m_wlDisplay ? wl_display_get_event_loop(g_pCompositor->m_wlDisplay) : nullptr;
+        auto* loop = Core::compositor() && Core::compositor()->m_wlDisplay ? wl_display_get_event_loop(Core::compositor()->m_wlDisplay) : nullptr;
         m_searchChildReaper.retire(m_searchInputPid, loop);
         m_searchInputPid = -1;
     }
@@ -4261,13 +4260,13 @@ bool OverviewController::shouldRenderWindowHook(const PHLWINDOW& window, const P
         return false;
 
     if (nativeWindowRenderActive())
-        return m_shouldRenderWindowOriginal(g_pHyprRenderer.get(), window, monitor);
+        return m_shouldRenderWindowOriginal(Render::renderer().get(), window, monitor);
 
     // Hyprland emits window.close while the window is still mapped, then asks
     // shouldRenderWindow() while capturing its native close-animation snapshot.
     // Never let drag/drop suppression or overview forcing affect that snapshot.
     if (isWindowClosePending(window))
-        return m_shouldRenderWindowOriginal(g_pHyprRenderer.get(), window, monitor);
+        return m_shouldRenderWindowOriginal(Render::renderer().get(), window, monitor);
 
     // A collapsed group has one overview item even while Hyprland is changing
     // its real current member. Keep every sibling except the item binding out
@@ -4321,7 +4320,7 @@ bool OverviewController::shouldRenderWindowHook(const PHLWINDOW& window, const P
         return false;
     }
 
-    return m_shouldRenderWindowOriginal(g_pHyprRenderer.get(), window, monitor);
+    return m_shouldRenderWindowOriginal(Render::renderer().get(), window, monitor);
 }
 
 Render::SWindowRenderPresentation OverviewController::effectiveAlphaHook(const Desktop::View::CWindowPresentation* presentation, Render::eSceneMode mode) {
@@ -4400,7 +4399,7 @@ double OverviewController::previewDecorationRoundingScale(const PHLMONITOR& moni
 }
 
 void OverviewController::renderOverviewBorderForWindow(const PHLWINDOW& window, const PHLMONITOR& monitor, float alpha) const {
-    if (!window || !monitor || !g_pHyprRenderer)
+    if (!window || !monitor || !Render::renderer())
         return;
 
     const auto transform = windowTransformFor(window, monitor);
@@ -4412,7 +4411,7 @@ void OverviewController::renderOverviewBorderForWindow(const PHLWINDOW& window, 
 
 void OverviewController::renderOverviewBorderForRect(const PHLWINDOW& window, const PHLMONITOR& monitor, const Rect& previewRect, float alpha,
                                                      double decorationScale, bool immediate) const {
-    if (!window || !monitor || !g_pHyprRenderer || (immediate && !g_pHyprOpenGL))
+    if (!window || !monitor || !Render::renderer() || (immediate && !Render::GL::gl()))
         return;
 
     decorationScale = std::max(0.0, decorationScale);
@@ -4443,7 +4442,7 @@ void OverviewController::renderOverviewBorderForRect(const PHLWINDOW& window, co
     {
         DecorationGradientScope sample{gradient};
         Render::CRenderPass discarded;
-        const auto redirect = g_pHyprRenderer->redirectPass(renderContext(), &discarded);
+        const auto redirect = Render::renderer()->redirectPass(renderContext(), &discarded);
         const auto presentation = window->presentation().renderPresentation();
         if (m_borderDrawOriginal)
             m_borderDrawOriginal(decoration.get(), renderContext(), monitor, alpha, presentation);
@@ -4478,13 +4477,13 @@ void OverviewController::renderOverviewBorderForRect(const PHLWINDOW& window, co
         .outerRound = data.outerRound,
     };
     if (data.hasGrad2)
-        g_pHyprOpenGL->renderBorder(renderContext(), data.box, data.grad1, data.grad2, data.lerp, renderData);
+        Render::GL::gl()->renderBorder(renderContext(), data.box, data.grad1, data.grad2, data.lerp, renderData);
     else
-        g_pHyprOpenGL->renderBorder(renderContext(), data.box, data.grad1, renderData);
+        Render::GL::gl()->renderBorder(renderContext(), data.box, data.grad1, renderData);
 }
 
 void OverviewController::renderOverviewShadowForWindow(const PHLWINDOW& window, const PHLMONITOR& monitor, float alpha) const {
-    if (!window || !monitor || !g_pHyprRenderer)
+    if (!window || !monitor || !Render::renderer())
         return;
 
     const auto transform = windowTransformFor(window, monitor);
@@ -4496,7 +4495,7 @@ void OverviewController::renderOverviewShadowForWindow(const PHLWINDOW& window, 
 
 void OverviewController::renderOverviewShadowForRect(const PHLWINDOW& window, const PHLMONITOR& monitor, const Rect& previewRect, float alpha,
                                                      double decorationScale, bool immediate) const {
-    if (!window || !monitor || !g_pHyprRenderer || (immediate && !g_pHyprOpenGL))
+    if (!window || !monitor || !Render::renderer() || (immediate && !Render::GL::gl()))
         return;
 
     decorationScale = std::max(0.0, decorationScale);
@@ -4560,7 +4559,7 @@ void OverviewController::renderOverviewShadowForRect(const PHLWINDOW& window, co
     // endpoint. Use the window's real alpha, exactly as the border/body do.
     const float previewAlpha = managedPreviewAlphaFor(window, alpha);
     if (immediate)
-        g_pHyprOpenGL->renderRoundedShadow(renderContext(), shadowBox, shadowRound, static_cast<float>(roundingPower), renderRange, Config::CGradientValueData{shadowColor}, previewAlpha, window->presentation().renderPresentation());
+        Render::GL::gl()->renderRoundedShadow(renderContext(), shadowBox, shadowRound, static_cast<float>(roundingPower), renderRange, Config::CGradientValueData{shadowColor}, previewAlpha, window->presentation().renderPresentation());
     else {
         PHLWINDOW cutoutWindow;
         CBox cutoutSource, cutoutTarget;
@@ -4673,13 +4672,13 @@ void OverviewController::calculateUVForSurfaceHook(const PHLWINDOW& window, SP<C
     if (StageController::renderingPreview() && surface && monitor) {
         const auto logical = surface->m_current.viewport.hasDestination ? surface->m_current.viewport.destination :
             surface->m_current.viewport.hasSource ? surface->m_current.viewport.source.size() : surface->m_current.size;
-        m_calculateUVForSurfaceOriginal(g_pHyprRenderer->elementRenderer().get(), renderContext(), window, std::move(surface), monitor, main,
+        m_calculateUVForSurfaceOriginal(Render::renderer()->elementRenderer().get(), renderContext(), window, std::move(surface), monitor, main,
                                        (logical * monitor->m_scale).round(), logical, false);
         return;
     }
 
     if (nativeWindowRenderActive()) {
-        m_calculateUVForSurfaceOriginal(g_pHyprRenderer->elementRenderer().get(), renderContext(), window, std::move(surface), monitor, main, projSize, projSizeUnscaled, fixMisalignedFSV1);
+        m_calculateUVForSurfaceOriginal(Render::renderer()->elementRenderer().get(), renderContext(), window, std::move(surface), monitor, main, projSize, projSizeUnscaled, fixMisalignedFSV1);
         return;
     }
 
@@ -4712,7 +4711,7 @@ void OverviewController::calculateUVForSurfaceHook(const PHLWINDOW& window, SP<C
         }
     }
 
-    m_calculateUVForSurfaceOriginal(g_pHyprRenderer->elementRenderer().get(), renderContext(), window, std::move(surface), monitor, main, adjustedProjSize, adjustedProjSizeUnscaled, fixMisalignedFSV1);
+    m_calculateUVForSurfaceOriginal(Render::renderer()->elementRenderer().get(), renderContext(), window, std::move(surface), monitor, main, adjustedProjSize, adjustedProjSizeUnscaled, fixMisalignedFSV1);
 }
 
 void OverviewController::rendererDrawElementHook(void* rendererThisptr, WP<IPassElement> element, const CRegion& damage) {
@@ -6122,11 +6121,11 @@ void OverviewController::applyWorkspaceNameOverrides(const State& state) {
 }
 
 void OverviewController::clearRegisteredTrackpadGestures() {
-    if (!g_pTrackpadGestures)
+    if (!Input::Trackpad::gestures())
         return;
 
     for (const auto& gesture : m_registeredGestures)
-        (void)g_pTrackpadGestures->removeGesture(gesture.fingerCount, gesture.direction, gesture.modMask, gesture.deltaScale, gesture.disableInhibit);
+        (void)Input::Trackpad::gestures()->removeGesture(gesture.fingerCount, gesture.direction, gesture.modMask, gesture.deltaScale, gesture.disableInhibit);
 
     m_registeredGestures.clear();
 }
@@ -6140,11 +6139,11 @@ void OverviewController::rememberRegisteredTrackpadGesture(const GestureRegistra
 }
 
 void OverviewController::replaceNativeWorkspaceGestures(const char* source) {
-    if (!g_pTrackpadGestures)
+    if (!Input::Trackpad::gestures())
         return;
 
     std::size_t replaced = 0;
-    for (const auto& gesture : g_pTrackpadGestures->m_gestures) {
+    for (const auto& gesture : Input::Trackpad::gestures()->m_gestures) {
         if (!gesture || !gesture->gesture || !dynamic_cast<CWorkspaceSwipeGesture*>(gesture->gesture.get()))
             continue;
 
@@ -6190,7 +6189,7 @@ std::optional<std::string> OverviewController::handleGestureConfigHook(const std
         return std::string{"invalid gesture finger count: "} + tokens[0];
     const std::size_t fingerCount = *parsedFingerCount;
 
-    const auto direction = g_pTrackpadGestures->dirForString(tokens[1]);
+    const auto direction = Input::Trackpad::gestures()->dirForString(tokens[1]);
     const bool axisDirection = direction == TRACKPAD_GESTURE_DIR_VERTICAL || direction == TRACKPAD_GESTURE_DIR_HORIZONTAL;
     const bool scrollDirection = axisDirection || direction == TRACKPAD_GESTURE_DIR_SWIPE;
     if (!scrollDirection)
@@ -6223,9 +6222,9 @@ std::optional<std::string> OverviewController::handleGestureConfigHook(const std
 
     if (axisDirection && tokens[actionIndex] == "workspace" && actionIndex + 1 == tokens.size()) {
         const bool disableInhibit = flags.contains('p');
-        (void)g_pTrackpadGestures->removeGesture(fingerCount, direction, modMask, deltaScale, disableInhibit);
+        (void)Input::Trackpad::gestures()->removeGesture(fingerCount, direction, modMask, deltaScale, disableInhibit);
         const auto addResult =
-            g_pTrackpadGestures->addGesture(makeUnique<CHymissionWorkspaceTrackpadGesture>(direction, deltaScale), fingerCount, direction, modMask, deltaScale, disableInhibit);
+            Input::Trackpad::gestures()->addGesture(makeUnique<CHymissionWorkspaceTrackpadGesture>(direction, deltaScale), fingerCount, direction, modMask, deltaScale, disableInhibit);
         if (!addResult.has_value())
             return addResult.error();
 
@@ -6262,8 +6261,8 @@ std::optional<std::string> OverviewController::handleGestureConfigHook(const std
         if (direction != TRACKPAD_GESTURE_DIR_HORIZONTAL || !trimmedDispatcherArgs.empty())
             return "hymission:stage_toggle requires horizontal direction and no arguments";
         const bool disableInhibit = flags.contains('p');
-        (void)g_pTrackpadGestures->removeGesture(fingerCount, direction, modMask, deltaScale, disableInhibit);
-        const auto result = g_pTrackpadGestures->addGesture(makeUnique<CHymissionStageTrackpadGesture>(deltaScale),
+        (void)Input::Trackpad::gestures()->removeGesture(fingerCount, direction, modMask, deltaScale, disableInhibit);
+        const auto result = Input::Trackpad::gestures()->addGesture(makeUnique<CHymissionStageTrackpadGesture>(deltaScale),
             fingerCount, direction, modMask, deltaScale, disableInhibit);
         if (!result.has_value())
             return result.error();
@@ -6278,9 +6277,9 @@ std::optional<std::string> OverviewController::handleGestureConfigHook(const std
             return "hymission:scroll only supports layout; use gesture = ..., workspace for workspace swipes";
 
         const bool disableInhibit = flags.contains('p');
-        (void)g_pTrackpadGestures->removeGesture(fingerCount, direction, modMask, deltaScale, disableInhibit);
+        (void)Input::Trackpad::gestures()->removeGesture(fingerCount, direction, modMask, deltaScale, disableInhibit);
         const auto addResult =
-            g_pTrackpadGestures->addGesture(makeUnique<CHymissionScrollTrackpadGesture>(*scrollMode, direction, deltaScale), fingerCount, direction, modMask, deltaScale,
+            Input::Trackpad::gestures()->addGesture(makeUnique<CHymissionScrollTrackpadGesture>(*scrollMode, direction, deltaScale), fingerCount, direction, modMask, deltaScale,
                                             disableInhibit);
         if (!addResult.has_value())
             return addResult.error();
@@ -6333,9 +6332,9 @@ std::optional<std::string> OverviewController::handleGestureConfigHook(const std
     }
 
     const bool disableInhibit = flags.contains('p');
-    (void)g_pTrackpadGestures->removeGesture(fingerCount, direction, modMask, deltaScale, disableInhibit);
+    (void)Input::Trackpad::gestures()->removeGesture(fingerCount, direction, modMask, deltaScale, disableInhibit);
     const auto addResult =
-        g_pTrackpadGestures->addGesture(makeUnique<CHymissionTrackpadGesture>(dispatcherKind, requestedScopeValue, recommand, direction, deltaScale), fingerCount, direction,
+        Input::Trackpad::gestures()->addGesture(makeUnique<CHymissionTrackpadGesture>(dispatcherKind, requestedScopeValue, recommand, direction, deltaScale), fingerCount, direction,
                                         modMask, deltaScale, disableInhibit);
     if (!addResult.has_value())
         return addResult.error();
@@ -6914,10 +6913,10 @@ void OverviewController::endScrollGesture(bool cancelled) {
 
     m_scrollGestureSession = {};
 
-    if (forceInputRefocus && g_pInputManager) {
+    if (forceInputRefocus && Input::mgr()) {
         if (debugLogsEnabled())
             debugLog("[hymission] scroll gesture end force input refocus");
-        g_pInputManager->refocus();
+        Input::mgr()->refocus();
     }
 
     if (deferScrollingFollowFocusRestore)
@@ -7283,7 +7282,7 @@ void OverviewController::requestOverviewWorkspaceTransitionCommit(bool followGes
     if (!m_workspaceTransition.active)
         return;
 
-    if (!(g_pHyprOpenGL && renderContext().m_data.pMonitor)) {
+    if (!(Render::GL::gl() && renderContext().m_data.pMonitor)) {
         commitOverviewWorkspaceTransition(followGesture);
         return;
     }
@@ -7291,7 +7290,7 @@ void OverviewController::requestOverviewWorkspaceTransitionCommit(bool followGes
     m_pendingWorkspaceTransitionCommitFollowGesture = m_pendingWorkspaceTransitionCommitFollowGesture || followGesture;
     if (m_workspaceTransitionCommitScheduled)
         return;
-    if (!g_pEventLoopManager) {
+    if (!EventLoop::mgr()) {
         commitOverviewWorkspaceTransition(m_pendingWorkspaceTransitionCommitFollowGesture);
         return;
     }
@@ -7316,7 +7315,7 @@ void OverviewController::requestOverviewWorkspaceTransitionCommit(bool followGes
         // Workspace transition commit mutates live workspace/window ownership.
         // If a frame is still rendering, reschedule instead of tearing the render
         // state mid-frame.
-        if (g_pHyprOpenGL && renderContext().m_data.pMonitor) {
+        if (Render::GL::gl() && renderContext().m_data.pMonitor) {
             requestOverviewWorkspaceTransitionCommit(followGesture);
             return;
         }
@@ -7392,7 +7391,7 @@ void OverviewController::commitOverviewWorkspaceTransition(bool followGesture) {
         // remains visually shifted after the overview transition commits.
         targetWorkspace->m_renderOffset->setValueAndWarp(Vector2D{});
         targetWorkspace->m_alpha->setValueAndWarp(1.F);
-        g_layoutManager->recalculateMonitor(transitionMonitor);
+        Layout::mgr()->recalculateMonitor(transitionMonitor);
         if (Animation::mgr())
             Animation::mgr()->frameTick();
 
@@ -7785,11 +7784,11 @@ void OverviewController::setAnimationsEnabledOverride(bool disable, std::optiona
 
         if (m_animationsEnabledOverridden && restoreDelay) {
             if (!m_animationsEnabledRestoreTimer) {
-                m_animationsEnabledRestoreTimer = makeShared<CEventLoopTimer>(
+                m_animationsEnabledRestoreTimer = makeShared<EventLoop::CEventLoopTimer>(
                     *restoreDelay,
-                    [this](SP<CEventLoopTimer> self, void* data) { setAnimationsEnabledOverride(false); },
+                    [this](SP<EventLoop::CEventLoopTimer> self, void* data) { setAnimationsEnabledOverride(false); },
                     nullptr);
-                g_pEventLoopManager->addTimer(m_animationsEnabledRestoreTimer);
+                EventLoop::mgr()->addTimer(m_animationsEnabledRestoreTimer);
             } else {
                 m_animationsEnabledRestoreTimer->updateTimeout(*restoreDelay);
             }
@@ -7805,7 +7804,7 @@ void OverviewController::setAnimationsEnabledOverride(bool disable, std::optiona
     }
 
     if (m_animationsEnabledRestoreTimer) {
-        g_pEventLoopManager->removeTimer(m_animationsEnabledRestoreTimer);
+        EventLoop::mgr()->removeTimer(m_animationsEnabledRestoreTimer);
         m_animationsEnabledRestoreTimer.reset();
     }
 
@@ -8022,11 +8021,11 @@ bool OverviewController::installHooks() {
     (void)hookFunction("begin", "CWorkspaceSwipeGesture::begin(ITrackpadGesture::STrackpadGestureBegin const&)", m_workspaceSwipeBeginFunctionHook, hooks::target(&hkWorkspaceSwipeBegin));
     (void)hookFunction("update", "CWorkspaceSwipeGesture::update(ITrackpadGesture::STrackpadGestureUpdate const&)", m_workspaceSwipeUpdateFunctionHook, hooks::target(&hkWorkspaceSwipeUpdate));
     (void)hookFunction("end", "CWorkspaceSwipeGesture::end(ITrackpadGesture::STrackpadGestureEnd const&)", m_workspaceSwipeEndFunctionHook, hooks::target(&hkWorkspaceSwipeEnd));
-    (void)hookFunction("begin", "CUnifiedWorkspaceSwipeGesture::begin(Hyprutils::Memory::CSharedPointer<Monitor::CMonitor>)", m_unifiedWorkspaceSwipeBeginFunctionHook,
+    (void)hookFunction("begin", "Input::CUnifiedWorkspaceSwipeGesture::begin(Hyprutils::Memory::CSharedPointer<Monitor::CMonitor>)", m_unifiedWorkspaceSwipeBeginFunctionHook,
                        hooks::target(&hkUnifiedWorkspaceSwipeBegin));
-    (void)hookFunction("update", "CUnifiedWorkspaceSwipeGesture::update(double)", m_unifiedWorkspaceSwipeUpdateFunctionHook,
+    (void)hookFunction("update", "Input::CUnifiedWorkspaceSwipeGesture::update(double)", m_unifiedWorkspaceSwipeUpdateFunctionHook,
                        hooks::target(&hkUnifiedWorkspaceSwipeUpdate));
-    (void)hookFunction("end", "CUnifiedWorkspaceSwipeGesture::end()", m_unifiedWorkspaceSwipeEndFunctionHook,
+    (void)hookFunction("end", "Input::CUnifiedWorkspaceSwipeGesture::end()", m_unifiedWorkspaceSwipeEndFunctionHook,
                        hooks::target(&hkUnifiedWorkspaceSwipeEnd));
     (void)hookFunction("begin", "CScrollMoveTrackpadGesture::begin(ITrackpadGesture::STrackpadGestureBegin const&)", m_scrollMoveGestureBeginFunctionHook, hooks::target(&hkScrollMoveGestureBegin));
     (void)hookFunction("update", "CScrollMoveTrackpadGesture::update(ITrackpadGesture::STrackpadGestureUpdate const&)", m_scrollMoveGestureUpdateFunctionHook, hooks::target(&hkScrollMoveGestureUpdate));
@@ -8037,7 +8036,7 @@ bool OverviewController::installHooks() {
         "Layout::Tiled::CScrollingAlgorithm::focusOnInput(Hyprutils::Memory::CSharedPointer<Layout::ITarget>, Layout::Tiled::CScrollingAlgorithm::eInputMode)",
         m_scrollFocusFunctionHook, hooks::target(&hkScrollFocus));
     activateOptionalHook(m_scrollFocusFunctionHook, scrollFocusOriginal, "layout scroll hard-fit guard");
-    if (!scrollFocusOriginal && Log::logger)
+    if (!scrollFocusOriginal && Log::logger())
         LOG(Log::WARN, "[hymission] layout scroll hard-fit guard disabled: focusOnInput hook unavailable");
 
     m_shouldRenderWindowOriginal = nullptr;
@@ -8266,7 +8265,7 @@ void* OverviewController::findFunction(const std::string& symbolName, const std:
 }
 
 void OverviewController::handleTilesChange() {
-    if (!isVisible() || m_tilesRebuild || !g_pEventLoopManager) return;
+    if (!isVisible() || m_tilesRebuild || !EventLoop::mgr()) return;
     m_tilesRebuild=IdleTask::later([this] {
         m_tilesRebuild.reset();
         if ((m_state.phase!=Phase::Active && m_state.phase!=Phase::Opening) || sessionLocked()) return;
@@ -8330,7 +8329,7 @@ bool OverviewController::shouldSyncRealFocusDuringOverview() const {
 }
 
 bool OverviewController::insideRenderLifecycle() const {
-    return m_surfaceRenderDataTransformDepth > 0 || m_stripSnapshotRenderDepth > 0 || (g_pHyprOpenGL && renderContext().m_data.pMonitor);
+    return m_surfaceRenderDataTransformDepth > 0 || m_stripSnapshotRenderDepth > 0 || (Render::GL::gl() && renderContext().m_data.pMonitor);
 }
 
 bool OverviewController::ownsMonitor(const PHLMONITOR& monitor) const {
@@ -9331,12 +9330,12 @@ const OverviewController::HiddenStripLayerProxy* OverviewController::hiddenStrip
 }
 
 bool OverviewController::captureHiddenStripLayerProxy(const PHLLS& layer, const PHLMONITOR& monitor) {
-    if (insideRenderLifecycle() || (g_pHyprOpenGL && renderContext().m_data.pMonitor)) {
+    if (insideRenderLifecycle() || (Render::GL::gl() && renderContext().m_data.pMonitor)) {
         m_hiddenStripProxyRefresh.request();
         scheduleHiddenStripLayerProxyRefresh();
         return false;
     }
-    if (!layer || !monitor || !g_pHyprRenderer || !g_pHyprOpenGL || !shouldHideLayerSurface(layer, monitor))
+    if (!layer || !monitor || !Render::renderer() || !Render::GL::gl() || !shouldHideLayerSurface(layer, monitor))
         return false;
 
     constexpr double kHiddenStripBlurPaddingLogical = 24.0;
@@ -9360,7 +9359,7 @@ bool OverviewController::captureHiddenStripLayerProxy(const PHLLS& layer, const 
     // Snapshot rendering can emit render events; keep our overlay out of it.
     ++m_stripSnapshotRenderDepth;
     Hyprutils::Utils::CScopeGuard restoreDepth{[this] { --m_stripSnapshotRenderDepth; }};
-    g_pHyprOpenGL->makeEGLCurrent();
+    Render::GL::gl()->makeEGLCurrent();
     auto sourceFramebuffer = layerFramebufferFor(layer);
     if (!sourceFramebuffer || !sourceFramebuffer->isAllocated() || !sourceFramebuffer->getTexture()) {
         if (debugLogsEnabled()) {
@@ -9530,16 +9529,16 @@ bool OverviewController::captureHiddenStripLayerProxy(const PHLLS& layer, const 
 }
 
 void OverviewController::scheduleHiddenStripLayerProxyRefresh() {
-    if (!m_hiddenStripProxyRefresh.pending() || m_hiddenStripProxyRefreshTimer || !g_pEventLoopManager)
+    if (!m_hiddenStripProxyRefresh.pending() || m_hiddenStripProxyRefreshTimer || !EventLoop::mgr())
         return;
 
-    armOrRescheduleTimer(m_hiddenStripProxyRefreshTimer, std::chrono::milliseconds(1), [this](SP<CEventLoopTimer>, void*) {
+    armOrRescheduleTimer(m_hiddenStripProxyRefreshTimer, std::chrono::milliseconds(1), [this](SP<EventLoop::CEventLoopTimer>, void*) {
         cancelAndClearTimer(m_hiddenStripProxyRefreshTimer);
         if (g_controller != this || sessionLocked())
             return;
         // A nested event loop may fire this during rendering. Leave it pending;
         // POST_WINDOWS will queue the next attempt. Never self-reschedule here.
-        if (insideRenderLifecycle() || (g_pHyprOpenGL && renderContext().m_data.pMonitor))
+        if (insideRenderLifecycle() || (Render::GL::gl() && renderContext().m_data.pMonitor))
             return;
         if (m_hiddenStripProxyRefresh.pending()) {
             syncHiddenStripLayerProxies();
@@ -9556,7 +9555,7 @@ void OverviewController::syncHiddenStripLayerProxies() {
     }
 
     m_hiddenStripProxyRefresh.request();
-    if (!m_hiddenStripProxyRefresh.take(insideRenderLifecycle() || (g_pHyprOpenGL && renderContext().m_data.pMonitor))) {
+    if (!m_hiddenStripProxyRefresh.take(insideRenderLifecycle() || (Render::GL::gl() && renderContext().m_data.pMonitor))) {
         scheduleHiddenStripLayerProxyRefresh();
         return;
     }
@@ -9653,7 +9652,7 @@ bool OverviewController::shouldRenderHiddenStripLayerProxy(const PHLLS& layer, c
 }
 
 void OverviewController::renderHiddenStripLayerProxies() const {
-    if (m_hiddenStripLayerProxies.empty() || !g_pHyprOpenGL || !hideBarAnimationEffectsEnabled())
+    if (m_hiddenStripLayerProxies.empty() || !Render::GL::gl() || !hideBarAnimationEffectsEnabled())
         return;
 
     const auto renderMonitor = renderContext().m_data.pMonitor.lock();
@@ -9694,7 +9693,7 @@ void OverviewController::renderHiddenStripLayerProxies() const {
         }
 
         if (sharpAlpha > 0.002F)
-            g_pHyprOpenGL->renderTexture(renderContext(), sourceFramebuffer->getTexture(), toBox(targetRect), {.a = sharpAlpha});
+            Render::GL::gl()->renderTexture(renderContext(), sourceFramebuffer->getTexture(), toBox(targetRect), {.a = sharpAlpha});
 
         if (blurredAlpha <= 0.002F)
             continue;
@@ -9710,7 +9709,7 @@ void OverviewController::renderHiddenStripLayerProxies() const {
             auto* blurredFramebuffer = index < proxy.blurredFramebuffers.size() && proxy.blurredFramebuffers[index] ? proxy.blurredFramebuffers[index].get() : nullptr;
             if (!blurredFramebuffer || !blurredFramebuffer->isAllocated() || !blurredFramebuffer->getTexture() || alpha <= 0.002F)
                 return;
-            g_pHyprOpenGL->renderTexture(renderContext(), blurredFramebuffer->getTexture(), toBox(targetRect), {.a = alpha});
+            Render::GL::gl()->renderTexture(renderContext(), blurredFramebuffer->getTexture(), toBox(targetRect), {.a = alpha});
         };
 
         renderBlurLevel(lowerIndex, blurredAlpha * lowerWeight);
@@ -9957,7 +9956,7 @@ std::optional<OverviewController::DragPreviewTarget> OverviewController::dragged
     if (!monitor || monitor->m_size.x <= 0.0 || monitor->m_size.y <= 0.0)
         return std::nullopt;
 
-    const Vector2D pointer = g_pInputManager->getMouseCoordsInternal();
+    const Vector2D pointer = Input::mgr()->getMouseCoordsInternal();
     const Rect actual = surfaceRenderGlobalRectForWindow(window);
     const auto previewForArea = [&](const Rect& area, std::optional<Rect> predictedPreview = std::nullopt) -> std::optional<DragPreviewTarget> {
         if (area.width <= 1.0 || area.height <= 1.0 || !rectContainsPoint(area, pointer.x, pointer.y))
@@ -10063,7 +10062,7 @@ std::optional<Rect> OverviewController::draggedPreviewRectFor(const PHLWINDOW& w
             return lerpRect(m_groupDragSession->settleFrom[*memberIndex], m_groupDragSession->settleTo[*memberIndex], easeOutCubic(raw));
         }
 
-        const Vector2D pointer = g_pInputManager->getMouseCoordsInternal();
+        const Vector2D pointer = Input::mgr()->getMouseCoordsInternal();
         const auto stack = stackedGroupPreviewRects(m_groupDragSession->sourceRects, m_groupDragSession->frontMember, pointer.x, pointer.y,
                                                     m_groupDragSession->grabRatioX, m_groupDragSession->grabRatioY, draggedPreviewScale());
         if (*memberIndex < stack.size())
@@ -10079,7 +10078,7 @@ std::optional<Rect> OverviewController::draggedPreviewRectFor(const PHLWINDOW& w
     if (sourcePreview.width <= 0.0 || sourcePreview.height <= 0.0)
         return std::nullopt;
 
-    const Vector2D pointer = g_pInputManager->getMouseCoordsInternal();
+    const Vector2D pointer = Input::mgr()->getMouseCoordsInternal();
     const double scale = draggedPreviewScale();
     const double offsetX = std::clamp(m_draggedWindowPointerOffset.x / sourcePreview.width, 0.0, 1.0) * sourcePreview.width * scale;
     const double offsetY = std::clamp(m_draggedWindowPointerOffset.y / sourcePreview.height, 0.0, 1.0) * sourcePreview.height * scale;
@@ -10118,7 +10117,7 @@ double OverviewController::draggedPreviewTargetScaleForHover() const {
     if (!dragged.targetMonitor || sourcePreview.width <= 1.0)
         return DRAG_PREVIEW_SCALE;
 
-    const Vector2D pointer = g_pInputManager->getMouseCoordsInternal();
+    const Vector2D pointer = Input::mgr()->getMouseCoordsInternal();
     const Rect stripBand = workspaceStripBandRectForMonitor(dragged.targetMonitor, m_state);
     if (!rectContainsPoint(stripBand, pointer.x, pointer.y))
         return DRAG_PREVIEW_SCALE;
@@ -10190,7 +10189,7 @@ void OverviewController::updateGroupDragSettlement() {
     if (std::chrono::steady_clock::now() - m_groupDragSession->settleStart < duration)
         return;
 
-    if (!g_pEventLoopManager)
+    if (!EventLoop::mgr())
         return;
 
     m_groupDragSession->completionScheduled = true;
@@ -10270,7 +10269,7 @@ bool OverviewController::placeNewWindowInHoveredThumbnailWorkspace(const PHLWIND
     if (m_state.phase != Phase::Opening && m_state.phase != Phase::Active)
         return false;
 
-    const Vector2D pointer = g_pInputManager->getMouseCoordsInternal();
+    const Vector2D pointer = Input::mgr()->getMouseCoordsInternal();
     const auto     targetWorkspace = thumbnailWorkspaceAtPoint(pointer.x, pointer.y);
     if (!targetWorkspace || targetWorkspace == window->m_workspace || (targetWorkspace->type() == Workspace::eWorkspaceType::SPECIAL))
         return false;
@@ -10462,12 +10461,12 @@ void OverviewController::requestCloseHoveredWindow() {
         for (const auto& managed : m_state.windows) {
             if (managed.slot.rowGroup != targetGroup)
                 continue;
-            if (managed.window && g_pCompositor)
+            if (managed.window && Core::compositor())
                 managed.window->sendClose();
         }
     } else {
         auto window = m_state.windows[*m_state.hoveredCloseIndex].window;
-        if (!window || !g_pCompositor)
+        if (!window || !Core::compositor())
             return;
         window->sendClose();
     }
@@ -10615,7 +10614,7 @@ void OverviewController::setRelayoutInactive() {
 
 void OverviewController::completeRelayoutAnimation(const char* debugMessage) {
     setRelayoutInactive();
-    latchHoverSelectionAnchor(g_pInputManager->getMouseCoordsInternal());
+    latchHoverSelectionAnchor(Input::mgr()->getMouseCoordsInternal());
     if (debugMessage && debugLogsEnabled())
         debugLog(debugMessage);
 }
@@ -10923,7 +10922,7 @@ bool OverviewController::syncScrollingWorkspaceSpotOnWindow(const PHLWINDOW& win
     scrolling->m_scrollingData->recalculate(true);
 
     if (const auto monitor = window->m_workspace->m_monitor.lock())
-        g_layoutManager->recalculateMonitor(monitor);
+        Layout::mgr()->recalculateMonitor(monitor);
 
     if (Animation::mgr())
         Animation::mgr()->frameTick();
@@ -10979,7 +10978,7 @@ void OverviewController::refreshExitLayoutForFocus(const PHLWINDOW& window) cons
     (void)syncScrollingWorkspaceSpotOnWindow(window);
 
     for (const auto& monitor : monitors)
-        g_layoutManager->recalculateMonitor(monitor);
+        Layout::mgr()->recalculateMonitor(monitor);
 }
 
 void OverviewController::syncRealFocusDuringOverview(const PHLWINDOW& window, bool syncScrollingSpot) {
@@ -11060,12 +11059,12 @@ void OverviewController::syncFocusDuringOverviewFromSelection(bool syncScrolling
             out << " hovered=" << *m_state.hoveredIndex << ":" << debugWindowLabel(m_state.windows[*m_state.hoveredIndex].window);
         else
             out << " hovered=<null>";
-        out << " pointer=" << vectorToString(g_pInputManager->getMouseCoordsInternal());
+        out << " pointer=" << vectorToString(Input::mgr()->getMouseCoordsInternal());
         debugLog(out.str());
     }
 
     m_state.focusDuringOverview = selected;
-    latchHoverSelectionAnchor(g_pInputManager->getMouseCoordsInternal());
+    latchHoverSelectionAnchor(Input::mgr()->getMouseCoordsInternal());
     m_queuedOverviewSelectionTarget.reset();
     m_queuedOverviewSelectionSyncScrollingSpot = false;
     m_queuedOverviewLiveFocusTarget.reset();
@@ -11326,7 +11325,7 @@ void OverviewController::scheduleVisibleStateRebuild() {
     if (m_visibleStateRebuildScheduled)
         return;
 
-    if (!g_pEventLoopManager) {
+    if (!EventLoop::mgr()) {
         rebuildVisibleState();
         return;
     }
@@ -11353,7 +11352,7 @@ void OverviewController::scheduleWorkspaceChangeHandling(const PHLWORKSPACE& wor
     if (m_workspaceChangeHandlingScheduled)
         return;
 
-    if (!g_pEventLoopManager) {
+    if (!EventLoop::mgr()) {
         if (!insideRenderLifecycle()) {
             if (action == OverviewWorkspaceChangeAction::Rebuild) {
                 if (allowExternalTransition && beginExternalOverviewWorkspaceTransition(workspace)) {
@@ -11414,7 +11413,7 @@ void OverviewController::scheduleWorkspaceChangeHandling(const PHLWORKSPACE& wor
 }
 
 void OverviewController::schedulePendingWindowGeometryRetry(const PHLWINDOW& window) {
-    if (!window || !g_pEventLoopManager || !isVisible() || m_state.phase == Phase::Closing || m_state.phase == Phase::ClosingSettle)
+    if (!window || !EventLoop::mgr() || !isVisible() || m_state.phase == Phase::Closing || m_state.phase == Phase::ClosingSettle)
         return;
 
     const auto pendingTarget = m_pendingWindowGeometryRetryTarget.lock();
@@ -11520,8 +11519,8 @@ bool OverviewController::matchesPendingStripWorkspaceChange(const PHLWORKSPACE& 
 
 void OverviewController::clearPostCloseForcedFocus() {
     const auto forcedTarget = m_postCloseForcedFocus.lock();
-    if (forcedTarget && g_pInputManager->m_forcedFocus.lock() == forcedTarget)
-        g_pInputManager->m_forcedFocus.reset();
+    if (forcedTarget && Input::mgr()->m_forcedFocus.lock() == forcedTarget)
+        Input::mgr()->m_forcedFocus.reset();
 
     m_postCloseForcedFocus.reset();
     m_postCloseForcedFocusLatched = false;
@@ -11805,7 +11804,7 @@ void OverviewController::beginOpen(const PHLMONITOR& monitor, ScopeOverride requ
     m_hoverSelectionRetargetCandidateSince = {};
     m_hoverSelectionRetargetCandidatePrimed = false;
     if (m_state.selectedIndex && *m_state.selectedIndex < m_state.windows.size())
-        latchHoverSelectionAnchor(g_pInputManager->getMouseCoordsInternal());
+        latchHoverSelectionAnchor(Input::mgr()->getMouseCoordsInternal());
     applyWorkspaceNameOverrides(m_state);
     syncHiddenStripLayerProxies();
     setInputFollowMouseOverride(true);
@@ -12282,7 +12281,7 @@ void OverviewController::deactivate() {
     const bool shouldWarpCursorForExitFocus = visiblePoint && desiredFocus != m_state.focusBeforeOpen;
 
     if (shouldPreserveExitFocus) {
-        g_pInputManager->m_forcedFocus = desiredFocus;
+        Input::mgr()->m_forcedFocus = desiredFocus;
         m_postCloseForcedFocus = desiredFocus;
         m_postCloseForcedFocusLatched = true;
         if (shouldWarpCursorForExitFocus) {
@@ -12351,11 +12350,11 @@ void OverviewController::deactivate() {
     for (const auto& ownedMonitor : ownedMonitors) {
         if (!ownedMonitor->enabled())
             continue;
-        g_pHyprRenderer->damageMonitor(ownedMonitor);
+        Render::renderer()->damageMonitor(ownedMonitor);
         ownedMonitor->scheduleFrame();
     }
     if (monitor && monitor->enabled()) {
-        g_pHyprRenderer->damageMonitor(monitor);
+        Render::renderer()->damageMonitor(monitor);
         monitor->scheduleFrame();
     }
 
@@ -12382,7 +12381,7 @@ void OverviewController::deactivate() {
 }
 
 void OverviewController::scheduleDeactivate() {
-    if (m_deactivateScheduled || !g_pEventLoopManager)
+    if (m_deactivateScheduled || !EventLoop::mgr())
         return;
 
     m_deactivateScheduled = true;
@@ -12395,7 +12394,7 @@ void OverviewController::scheduleDeactivate() {
         if (!m_deactivatePending || !isVisible())
             return;
 
-        if (g_pHyprOpenGL && renderContext().m_data.pMonitor) {
+        if (Render::GL::gl() && renderContext().m_data.pMonitor) {
             scheduleDeactivate();
             return;
         }
@@ -12410,7 +12409,7 @@ void OverviewController::damageOwnedMonitors() const {
     for (const auto& monitor : ownedMonitors()) {
         if (!monitor->enabled())
             continue;
-        g_pHyprRenderer->damageMonitor(monitor);
+        Render::renderer()->damageMonitor(monitor);
         monitor->scheduleFrame();
     }
 }
@@ -12629,7 +12628,7 @@ void OverviewController::updateHoveredFromPointer(bool syncSelection, bool syncR
     if (!isVisible())
         return;
 
-    const Vector2D pointer = g_pInputManager->getMouseCoordsInternal();
+    const Vector2D pointer = Input::mgr()->getMouseCoordsInternal();
     const bool draggingWindow = m_draggedWindowIndex.has_value();
     const auto previousHoveredStrip = m_state.hoveredStripIndex;
     const auto previousHovered = m_state.hoveredIndex;
@@ -13174,7 +13173,7 @@ void OverviewController::resolvePickWindow(std::size_t windowIndex, const char* 
 }
 
 void OverviewController::armPickLabelPrefixTimeout() {
-    armOrRescheduleTimer(m_pickLetterPrefixTimer, PICK_LABEL_PREFIX_TIMEOUT, [this](SP<CEventLoopTimer>, void*) {
+    armOrRescheduleTimer(m_pickLetterPrefixTimer, PICK_LABEL_PREFIX_TIMEOUT, [this](SP<EventLoop::CEventLoopTimer>, void*) {
         m_pendingPickLetterGroup.reset();
         m_pendingSpatialPickKeyIndex.reset();
     });
@@ -13398,7 +13397,7 @@ void OverviewController::debugLog(const std::string& message) const {
     if (!debugLogsEnabled())
         return;
 
-    if (Log::logger)
+    if (Log::logger())
         LOG(Log::DEBUG, escapeLogControls(message));
 
     appendPrivateDebugLog(message);
@@ -13408,7 +13407,7 @@ void OverviewController::debugSurfaceLog(const std::string& message) const {
     if (!debugSurfaceLogsEnabled())
         return;
 
-    if (Log::logger)
+    if (Log::logger())
         LOG(Log::DEBUG, escapeLogControls(message));
 
     appendPrivateDebugLog(message);
@@ -13737,13 +13736,13 @@ void OverviewController::renderSelectionChrome() const {
             const Rect  rect = rectToMonitorRenderLocal(rectGlobal, renderMonitor);
             renderPreviewOutline(window.window, rectGlobal, colorWithAlphaMultiplier(focusSelectedColor(), progress), focusSelectedThickness());
             auto texture =
-                g_pHyprRenderer->renderText(window.title, colorWithAlphaMultiplier(focusTitleColor(), progress), scaleFontSizeForRender(renderMonitor, 16), false, "",
+                Render::renderer()->renderText(window.title, colorWithAlphaMultiplier(focusTitleColor(), progress), scaleFontSizeForRender(renderMonitor, 16), false, "",
                                             static_cast<int>(rect.width));
             if (texture) {
                 const Rect titleRect =
                     makeRect(rect.x, std::max(scaleLengthForRender(renderMonitor, 8.0), rect.y - texture->m_size.y - scaleLengthForRender(renderMonitor, TITLE_PADDING)),
                              texture->m_size.x, texture->m_size.y);
-                g_pHyprOpenGL->renderTexture(renderContext(), texture, toBox(titleRect), {});
+                Render::GL::gl()->renderTexture(renderContext(), texture, toBox(titleRect), {});
             }
         }
     }
@@ -13799,7 +13798,7 @@ void OverviewController::renderDraggedWindowPreview() const {
     const double renderScale = renderScaleForMonitor(renderMonitor);
     const auto rounding = roundPreviewRadii(window->presentation().rounding(), decorationScale * renderScale);
     const float roundingPower = static_cast<float>(window->presentation().roundingPower());
-    g_pHyprOpenGL->renderTexture(renderContext(), texture, toBox(local), {.a = static_cast<float>(alpha), .round = rounding, .roundingPower = roundingPower});
+    Render::GL::gl()->renderTexture(renderContext(), texture, toBox(local), {.a = static_cast<float>(alpha), .round = rounding, .roundingPower = roundingPower});
 
     renderOverviewBorderForRect(window, renderMonitor, preview, static_cast<float>(alpha), decorationScale, true);
 }
@@ -13808,7 +13807,7 @@ void OverviewController::captureDraggedWindowTexture() {
     m_draggedWindowFramebuffer.reset();
     m_draggedWindowTexture.reset();
     m_draggedWindowCompositeCapture = false;
-    if (!m_draggedWindowIndex || *m_draggedWindowIndex >= m_state.windows.size() || !g_pHyprRenderer || !g_pHyprOpenGL)
+    if (!m_draggedWindowIndex || *m_draggedWindowIndex >= m_state.windows.size() || !Render::renderer() || !Render::GL::gl())
         return;
 
     const auto& dragged = m_state.windows[*m_draggedWindowIndex];
@@ -13845,8 +13844,8 @@ void OverviewController::captureDraggedWindowTexture() {
 
 void OverviewController::refreshDraggedWindowCompositeTexture() {
     if (!shouldRefreshDraggedCompositeTexture(m_draggedWindowCompositeCapture, static_cast<bool>(m_draggedWindowTexture)) || !m_draggedWindowIndex ||
-        *m_draggedWindowIndex >= m_state.windows.size() || !g_pHyprRenderer ||
-        !g_pHyprOpenGL)
+        *m_draggedWindowIndex >= m_state.windows.size() || !Render::renderer() ||
+        !Render::GL::gl())
         return;
 
     const auto& dragged = m_state.windows[*m_draggedWindowIndex];
@@ -13982,7 +13981,7 @@ void OverviewController::renderCollapsedGroupLabels() const {
             continue;
 
         const int outerRound = std::max(4, static_cast<int>(std::lround(scaleLengthForRender(monitor, 8.0))));
-        g_pHyprOpenGL->renderRect(renderContext(), toBox(bar), colorWithAlphaMultiplier(closeButtonColor(), progress * 0.94), {.round = outerRound});
+        Render::GL::gl()->renderRect(renderContext(), toBox(bar), colorWithAlphaMultiplier(closeButtonColor(), progress * 0.94), {.round = outerRound});
 
         const std::size_t current = managed.group ? managed.group->getCurrentIdx() : managed.groupCurrentIndex;
         for (std::size_t memberIndex = 0; memberIndex < managed.groupMembers.size(); ++memberIndex) {
@@ -13990,22 +13989,22 @@ void OverviewController::renderCollapsedGroupLabels() const {
             const Rect segment = makeRect(bar.x + segmentWidth * static_cast<double>(memberIndex), bar.y, segmentWidth, bar.height);
             if (memberIndex == current) {
                 const Rect active = makeRect(segment.x + 2.0, segment.y + 2.0, std::max(1.0, segment.width - 4.0), std::max(1.0, segment.height - 4.0));
-                g_pHyprOpenGL->renderRect(renderContext(), toBox(active), colorWithAlphaMultiplier(focusSelectedColor(), progress * 0.24), {.round = std::max(3, outerRound - 2)});
+                Render::GL::gl()->renderRect(renderContext(), toBox(active), colorWithAlphaMultiplier(focusSelectedColor(), progress * 0.24), {.round = std::max(3, outerRound - 2)});
             } else if (memberIndex > 0) {
                 const Rect divider = makeRect(segment.x, segment.y + 6.0, 1.0, std::max(1.0, segment.height - 12.0));
-                g_pHyprOpenGL->renderRect(renderContext(), toBox(divider), colorWithAlphaMultiplier(focusTitleColor(), progress * 0.14), {});
+                Render::GL::gl()->renderRect(renderContext(), toBox(divider), colorWithAlphaMultiplier(focusTitleColor(), progress * 0.14), {});
             }
 
             const std::string title = member && !member->metadata().title().empty() ? member->metadata().title() : std::to_string(memberIndex + 1);
             const double pad = scaleLengthForRender(monitor, 8.0);
             const int maxWidth = std::max(1, static_cast<int>(std::floor(segment.width - pad * 2.0)));
-            auto texture = g_pHyprRenderer->renderText(title, colorWithAlphaMultiplier(focusTitleColor(), progress * (memberIndex == current ? 1.0 : 0.66)),
+            auto texture = Render::renderer()->renderText(title, colorWithAlphaMultiplier(focusTitleColor(), progress * (memberIndex == current ? 1.0 : 0.66)),
                                                        scaleFontSizeForRender(monitor, std::clamp(barGlobal.height * 0.44, 9.0, 11.5)), false, "", maxWidth);
             if (!texture)
                 continue;
             const Rect textRect = makeRect(segment.x + pad, segment.y + (segment.height - texture->m_size.y) * 0.5,
                                            std::min<double>(texture->m_size.x, maxWidth), texture->m_size.y);
-            g_pHyprOpenGL->renderTexture(renderContext(), texture, toBox(textRect), {});
+            Render::GL::gl()->renderTexture(renderContext(), texture, toBox(textRect), {});
         }
     }
 }
@@ -14067,7 +14066,7 @@ void OverviewController::renderPickLabels() const {
         if (rectLocal.width < fontSize * 4.0 || rectLocal.height < fontSize * 4.0)
             continue;
 
-        auto texture = g_pHyprRenderer->renderText(label, textColor, scaleFontSizeForRender(renderMonitor, fontSize), false, "", static_cast<int>(rectLocal.width));
+        auto texture = Render::renderer()->renderText(label, textColor, scaleFontSizeForRender(renderMonitor, fontSize), false, "", static_cast<int>(rectLocal.width));
         if (!texture)
             continue;
 
@@ -14078,10 +14077,10 @@ void OverviewController::renderPickLabels() const {
         const double chipH = texture->m_size.y + pad * 2.0;
         const Rect   chipLocal = makeRect(rectLocal.x + rectLocal.width - chipW - pad, rectLocal.y + pad, chipW, chipH);
 
-        g_pHyprOpenGL->renderRect(renderContext(), toBox(chipLocal), chipColor, {.round = static_cast<int>(pad)});
+        Render::GL::gl()->renderRect(renderContext(), toBox(chipLocal), chipColor, {.round = static_cast<int>(pad)});
 
         const Rect textLocal = makeRect(chipLocal.x + pad, chipLocal.y + pad, texture->m_size.x, texture->m_size.y);
-        g_pHyprOpenGL->renderTexture(renderContext(), texture, toBox(textLocal), {});
+        Render::GL::gl()->renderTexture(renderContext(), texture, toBox(textLocal), {});
     }
 }
 
@@ -14126,7 +14125,7 @@ void OverviewController::renderCloseButtons() const {
         const bool hovered   = m_state.hoveredCloseIndex && *m_state.hoveredCloseIndex == index;
 
         // Disk: square rect rounded to half its side becomes a circle.
-        g_pHyprOpenGL->renderRect(renderContext(), toBox(rectLocal), hovered ? hoverFill : idleFill, {.round = static_cast<int>(std::round(rectLocal.width * 0.5))});
+        Render::GL::gl()->renderRect(renderContext(), toBox(rectLocal), hovered ? hoverFill : idleFill, {.round = static_cast<int>(std::round(rectLocal.width * 0.5))});
 
         // X strokes: two diagonals across an inner box. Drawn as a high
         // density of small overlapping squares along each line - cheap,
@@ -14147,10 +14146,10 @@ void OverviewController::renderCloseButtons() const {
             const double t = static_cast<double>(s) / static_cast<double>(samples);
             const double x1 = xL + (xR - xL) * t;
             const double y1 = yT + (yB - yT) * t;
-            g_pHyprOpenGL->renderRect(renderContext(), toBox(makeRect(x1 - stroke * 0.5, y1 - stroke * 0.5, stroke, stroke)), glyphCol, {});
+            Render::GL::gl()->renderRect(renderContext(), toBox(makeRect(x1 - stroke * 0.5, y1 - stroke * 0.5, stroke, stroke)), glyphCol, {});
             const double x2 = xR - (xR - xL) * t;
             const double y2 = yT + (yB - yT) * t;
-            g_pHyprOpenGL->renderRect(renderContext(), toBox(makeRect(x2 - stroke * 0.5, y2 - stroke * 0.5, stroke, stroke)), glyphCol, {});
+            Render::GL::gl()->renderRect(renderContext(), toBox(makeRect(x2 - stroke * 0.5, y2 - stroke * 0.5, stroke, stroke)), glyphCol, {});
         }
     }
 }
@@ -14167,10 +14166,10 @@ void OverviewController::renderOutline(const Rect& rect, const CHyprColor& color
     const Rect left = makeRect(local.x - scaledThickness, local.y, scaledThickness, local.height);
     const Rect right = makeRect(local.x + local.width, local.y, scaledThickness, local.height);
 
-    g_pHyprOpenGL->renderRect(renderContext(), toBox(top), color, {});
-    g_pHyprOpenGL->renderRect(renderContext(), toBox(bottom), color, {});
-    g_pHyprOpenGL->renderRect(renderContext(), toBox(left), color, {});
-    g_pHyprOpenGL->renderRect(renderContext(), toBox(right), color, {});
+    Render::GL::gl()->renderRect(renderContext(), toBox(top), color, {});
+    Render::GL::gl()->renderRect(renderContext(), toBox(bottom), color, {});
+    Render::GL::gl()->renderRect(renderContext(), toBox(left), color, {});
+    Render::GL::gl()->renderRect(renderContext(), toBox(right), color, {});
 }
 
 void OverviewController::renderPreviewOutline(const PHLWINDOW& window, const Rect& rect, const CHyprColor& color, double thickness) const {
@@ -14199,7 +14198,7 @@ void OverviewController::renderPreviewOutline(const PHLWINDOW& window, const Rec
         .a = 1.F,
         .outerRound = outerPreviewRadii(rounding, 1.0, borderSize - correctionOffset, renderScale),
     };
-    g_pHyprOpenGL->renderBorder(renderContext(), box, Config::CGradientValueData{color}, data);
+    Render::GL::gl()->renderBorder(renderContext(), box, Config::CGradientValueData{color}, data);
 }
 
 Rect OverviewController::workspaceStripThumbRect(const WorkspaceStripEntry& entry, const PHLMONITOR& monitor) const {
@@ -14499,7 +14498,7 @@ void OverviewController::renderWorkspaceStripSnapshot(WorkspaceStripEntry& entry
                 if (!layerMonitor || layerMonitor != monitor || layer->m_layer != static_cast<int>(layerKind))
                     continue;
 
-                m_renderLayerOriginal(g_pHyprRenderer.get(), renderContext(), layer, monitor, now, false, false, false);
+                m_renderLayerOriginal(Render::renderer().get(), renderContext(), layer, monitor, now, false, false, false);
             }
         }
     };
@@ -14510,28 +14509,28 @@ void OverviewController::renderWorkspaceStripSnapshot(WorkspaceStripEntry& entry
 
         const bool previousBlockScreenShaderLocal = renderContext().m_data.blockScreenShader;
         CRegion     fakeDamage{0, 0, static_cast<int>(std::lround(monitor->m_transformedSize.x)), static_cast<int>(std::lround(monitor->m_transformedSize.y))};
-        if (!g_pHyprRenderer->beginFullFakeRender(monitor, fakeDamage, targetFramebuffer)) {
+        if (!Render::renderer()->beginFullFakeRender(monitor, fakeDamage, targetFramebuffer)) {
             renderContext().m_data.blockScreenShader = previousBlockScreenShaderLocal;
             return false;
         }
 
-        g_pHyprRenderer->setViewport(0, 0, static_cast<int>(std::lround(targetFramebuffer->m_size.x)),
+        Render::renderer()->setViewport(0, 0, static_cast<int>(std::lround(targetFramebuffer->m_size.x)),
                                      static_cast<int>(std::lround(targetFramebuffer->m_size.y)));
         renderContext().m_data.blockScreenShader = true;
         // Window and layer geometry is already expressed in transformed monitor
         // space. Render it directly into the logical-orientation framebuffer.
         renderContext().m_data.fbSize = targetFramebuffer->m_size;
         renderContext().m_data.transformDamage = false;
-        g_pHyprRenderer->setProjectionType(renderContext(), Render::RPT_EXPORT);
-        g_pHyprRenderer->draw(renderContext(), CClearPassElement::SClearData{.color = CHyprColor{0.05, 0.06, 0.08, 1.0}}, fakeDamage);
+        Render::renderer()->setProjectionType(renderContext(), Render::RPT_EXPORT);
+        Render::renderer()->draw(renderContext(), CClearPassElement::SClearData{.color = CHyprColor{0.05, 0.06, 0.08, 1.0}}, fakeDamage);
         renderBackgroundLayers(now);
-        g_pHyprRenderer->endRender();
+        Render::renderer()->endRender();
         renderContext().m_data.blockScreenShader = previousBlockScreenShaderLocal;
         return true;
     };
 
     ++m_stripSnapshotRenderDepth;
-    g_pHyprOpenGL->makeEGLCurrent();
+    Render::GL::gl()->makeEGLCurrent();
     renderContext().m_blockSurfaceFeedback = true;
     if (renderWorkspaceContents) {
         m_stripPreviewContext.active = true;
@@ -14587,13 +14586,13 @@ void OverviewController::renderWorkspaceStripSnapshot(WorkspaceStripEntry& entry
         }
 
         CRegion fakeDamage{0, 0, static_cast<int>(std::lround(monitor->m_transformedSize.x)), static_cast<int>(std::lround(monitor->m_transformedSize.y))};
-        g_pHyprRenderer->beginFullFakeRender(monitor, fakeDamage, renderFramebuffer);
-        g_pHyprRenderer->setViewport(0, 0, static_cast<int>(std::lround(renderFramebuffer->m_size.x)),
+        Render::renderer()->beginFullFakeRender(monitor, fakeDamage, renderFramebuffer);
+        Render::renderer()->setViewport(0, 0, static_cast<int>(std::lround(renderFramebuffer->m_size.x)),
                                      static_cast<int>(std::lround(renderFramebuffer->m_size.y)));
         renderContext().m_data.fbSize = renderFramebuffer->m_size;
         renderContext().m_data.transformDamage = false;
-        g_pHyprRenderer->setProjectionType(renderContext(), Render::RPT_EXPORT);
-        g_pHyprRenderer->draw(renderContext(), CClearPassElement::SClearData{.color = CHyprColor{0.05, 0.06, 0.08, 1.0}}, fakeDamage);
+        Render::renderer()->setProjectionType(renderContext(), Render::RPT_EXPORT);
+        Render::renderer()->draw(renderContext(), CClearPassElement::SClearData{.color = CHyprColor{0.05, 0.06, 0.08, 1.0}}, fakeDamage);
         renderBackgroundLayers(renderNow);
         if (renderWorkspaceContents && renderWindowFn) {
             renderContext().m_renderingSnapshot = true;
@@ -14602,7 +14601,7 @@ void OverviewController::renderWorkspaceStripSnapshot(WorkspaceStripEntry& entry
                     if (!managed.window || managed.isFloating != floating)
                         continue;
 
-                    renderWindowFn(g_pHyprRenderer.get(), renderContext(), managed.window, monitor, managed.window->presentation().renderPresentation(), renderNow, false, Render::RENDER_PASS_ALL, false, true);
+                    renderWindowFn(Render::renderer().get(), renderContext(), managed.window, monitor, managed.window->presentation().renderPresentation(), renderNow, false, Render::RENDER_PASS_ALL, false, true);
                 }
             };
             renderPreviewWindows(false);
@@ -14610,7 +14609,7 @@ void OverviewController::renderWorkspaceStripSnapshot(WorkspaceStripEntry& entry
             renderContext().m_renderingSnapshot = previousRenderingSnapshot;
         }
         renderContext().m_data.blockScreenShader = true;
-        g_pHyprRenderer->endRender();
+        Render::renderer()->endRender();
         renderContext().m_data.blockScreenShader = previousBlockScreenShader;
 
         if (blitRenderedFramebuffer) {
@@ -14675,7 +14674,7 @@ std::string OverviewController::renderBackgroundIntoFramebuffer(const PHLMONITOR
     }
     if (!targetFramebuffer)
         return "no target framebuffer";
-    if (!g_pHyprRenderer || !g_pHyprOpenGL || !monitor)
+    if (!Render::renderer() || !Render::GL::gl() || !monitor)
         return "renderer unavailable";
     const auto renderLayer = g_controller->m_renderLayerOriginal;
     const int width  = std::max(1, static_cast<int>(std::lround(monitor->m_transformedSize.x)));
@@ -14684,17 +14683,17 @@ std::string OverviewController::renderBackgroundIntoFramebuffer(const PHLMONITOR
     setFramebufferLinearFiltering(*targetFramebuffer);
     const bool previousBlockScreenShader = renderContext().m_data.blockScreenShader;
     CRegion fakeDamage{0, 0, width, height};
-    if (!g_pHyprRenderer->beginFullFakeRender(monitor, fakeDamage, targetFramebuffer)) {
+    if (!Render::renderer()->beginFullFakeRender(monitor, fakeDamage, targetFramebuffer)) {
         renderContext().m_data.blockScreenShader = previousBlockScreenShader;
         return "beginFullFakeRender failed";
     }
-    g_pHyprRenderer->setViewport(0, 0, static_cast<int>(std::lround(targetFramebuffer->m_size.x)),
+    Render::renderer()->setViewport(0, 0, static_cast<int>(std::lround(targetFramebuffer->m_size.x)),
                                  static_cast<int>(std::lround(targetFramebuffer->m_size.y)));
     renderContext().m_data.blockScreenShader = true;
     renderContext().m_data.fbSize = targetFramebuffer->m_size;
     renderContext().m_data.transformDamage = false;
-    g_pHyprRenderer->setProjectionType(renderContext(), Render::RPT_EXPORT);
-    g_pHyprRenderer->draw(renderContext(), CClearPassElement::SClearData{.color = CHyprColor{0.05, 0.06, 0.08, 1.0}}, fakeDamage);
+    Render::renderer()->setProjectionType(renderContext(), Render::RPT_EXPORT);
+    Render::renderer()->draw(renderContext(), CClearPassElement::SClearData{.color = CHyprColor{0.05, 0.06, 0.08, 1.0}}, fakeDamage);
     const auto now = Time::steadyNow();
     for (const auto layerKind : {ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND, ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM}) {
         for (const auto& layer : Desktop::viewState()->layers()) {
@@ -14703,10 +14702,10 @@ std::string OverviewController::renderBackgroundIntoFramebuffer(const PHLMONITOR
             const auto layerMonitor = layer->m_monitor.lock();
             if (!layerMonitor || layerMonitor != monitor || layer->m_layer != static_cast<int>(layerKind))
                 continue;
-            renderLayer(g_pHyprRenderer.get(), renderContext(), layer, monitor, now, false, false, false);
+            renderLayer(Render::renderer().get(), renderContext(), layer, monitor, now, false, false, false);
         }
     }
-    g_pHyprRenderer->endRender();
+    Render::renderer()->endRender();
     renderContext().m_data.blockScreenShader = previousBlockScreenShader;
     return "";
 }
@@ -14720,7 +14719,7 @@ void OverviewController::refreshWorkspaceStripSnapshots() {
         return;
     }
 
-    if (m_stripSnapshotRenderDepth > 0 || (g_pHyprOpenGL && renderContext().m_data.pMonitor)) {
+    if (m_stripSnapshotRenderDepth > 0 || (Render::GL::gl() && renderContext().m_data.pMonitor)) {
         m_stripSnapshotsDirty = true;
         scheduleWorkspaceStripSnapshotRefresh();
         return;
@@ -14744,7 +14743,7 @@ void OverviewController::armWorkspaceStripRefreshTimer() {
 
     // Arm after completion, not from every rendered frame. Explicit interaction
     // refreshes bypass the interval and start a fresh idle-refresh deadline.
-    armOrRescheduleTimer(m_stripRefreshTimer, std::chrono::milliseconds(interval), [this](SP<CEventLoopTimer>, void*) {
+    armOrRescheduleTimer(m_stripRefreshTimer, std::chrono::milliseconds(interval), [this](SP<EventLoop::CEventLoopTimer>, void*) {
         cancelAndClearTimer(m_stripRefreshTimer);
         if (g_controller != this || !shouldContinuouslyRefreshWorkspaceStripSnapshots())
             return;
@@ -14754,7 +14753,7 @@ void OverviewController::armWorkspaceStripRefreshTimer() {
 }
 
 void OverviewController::scheduleWorkspaceStripSnapshotRefresh() {
-    if (m_stripSnapshotRefreshScheduled || !g_pEventLoopManager)
+    if (m_stripSnapshotRefreshScheduled || !EventLoop::mgr())
         return;
 
     m_stripSnapshotRefreshScheduled = true;
@@ -14803,7 +14802,7 @@ void OverviewController::renderWorkspaceStrip() const {
     }
     if (bandGlobal.width>0 && bandGlobal.height>0) {
         const auto band=rectToMonitorRenderLocal(animatedWorkspaceStripRect(bandGlobal,renderMonitor),renderMonitor);
-        g_pHyprOpenGL->renderRect(renderContext(),toBox(band),colorWithAlphaMultiplier(workspaceStripBackgroundColor(),progress),{.blur=true,.blurA=1.0F});
+        Render::GL::gl()->renderRect(renderContext(),toBox(band),colorWithAlphaMultiplier(workspaceStripBackgroundColor(),progress),{.blur=true,.blurA=1.0F});
     }
 
     for (std::size_t index = 0; index < m_state.stripEntries.size(); ++index) {
@@ -14846,14 +14845,14 @@ void OverviewController::renderWorkspaceStrip() const {
                                          static_cast<double>(std::chrono::duration_cast<std::chrono::microseconds>(STRIP_DRAG_DIM_DURATION).count()));
             dragDim = raw * raw * (3.0 - 2.0 * raw);
             if (raw < 1.0)
-                g_pHyprRenderer->damageMonitor(renderMonitor);
+                Render::renderer()->damageMonitor(renderMonitor);
         } else if (dropAffected) {
             const double raw = dropAnimationProgress();
             const double restored = raw * raw * (3.0 - 2.0 * raw);
             dragDim = m_dropAnimation->initialDim * (1.0 - restored);
         }
 
-        g_pHyprOpenGL->renderRect(renderContext(), toBox(thumbRender), cardColor, {.blur = true, .blurA = 1.0F});
+        Render::GL::gl()->renderRect(renderContext(), toBox(thumbRender), cardColor, {.blur = true, .blurA = 1.0F});
 
         Vector2D cropTL{-1,-1},cropBR{-1,-1};
         if (entry.tileId && TilesController::get()) for (const auto& view:TilesController::get()->views(renderMonitor)) if (view.id==entry.tileId) {
@@ -14864,7 +14863,7 @@ void OverviewController::renderWorkspaceStrip() const {
             const bool holdPreDropSnapshot = draggedHoverTarget && entry.snapshot->dropPreview && entry.snapshot->previousFramebuffer &&
                 entry.snapshot->previousFramebuffer->isAllocated() && entry.snapshot->previousFramebuffer->getTexture();
             if (holdPreDropSnapshot) {
-                g_pHyprOpenGL->renderTexture(renderContext(), entry.snapshot->previousFramebuffer->getTexture(), toBox(thumbRender),
+                Render::GL::gl()->renderTexture(renderContext(), entry.snapshot->previousFramebuffer->getTexture(), toBox(thumbRender),
                                              {.a = static_cast<float>(std::clamp(progress, 0.0, 1.0)), .allowCustomUV=entry.tileId!=0, .primarySurfaceUVTopLeft=cropTL, .primarySurfaceUVBottomRight=cropBR});
             } else {
                 double transition = 1.0;
@@ -14877,21 +14876,21 @@ void OverviewController::renderWorkspaceStrip() const {
                                   static_cast<double>(std::chrono::duration_cast<std::chrono::microseconds>(STRIP_DROP_ANIMATION_DURATION).count()));
                     transition = raw * raw * (3.0 - 2.0 * raw);
                     transitionAnimating = raw < 1.0;
-                    g_pHyprOpenGL->renderTexture(renderContext(), entry.snapshot->previousFramebuffer->getTexture(), toBox(thumbRender),
+                    Render::GL::gl()->renderTexture(renderContext(), entry.snapshot->previousFramebuffer->getTexture(), toBox(thumbRender),
                                                  {.a = static_cast<float>(std::clamp(progress * (1.0 - transition), 0.0, 1.0)), .allowCustomUV=entry.tileId!=0, .primarySurfaceUVTopLeft=cropTL, .primarySurfaceUVBottomRight=cropBR});
                     if (transitionAnimating)
-                        g_pHyprRenderer->damageMonitor(renderMonitor);
+                        Render::renderer()->damageMonitor(renderMonitor);
                 }
-                g_pHyprOpenGL->renderTexture(renderContext(), entry.snapshot->framebuffer->getTexture(), toBox(thumbRender),
+                Render::GL::gl()->renderTexture(renderContext(), entry.snapshot->framebuffer->getTexture(), toBox(thumbRender),
                                              {.a = static_cast<float>(std::clamp(progress * transition, 0.0, 1.0)), .allowCustomUV=entry.tileId!=0, .primarySurfaceUVTopLeft=cropTL, .primarySurfaceUVBottomRight=cropBR});
             }
         }
 
         if (stateOverlayColor.a > 0.0) {
-            g_pHyprOpenGL->renderRect(renderContext(), toBox(thumbRender), stateOverlayColor, {});
+            Render::GL::gl()->renderRect(renderContext(), toBox(thumbRender), stateOverlayColor, {});
         }
         if (dragDim > 0.001) {
-            g_pHyprOpenGL->renderRect(renderContext(), toBox(thumbRender), CHyprColor(0.0, 0.0, 0.0, STRIP_DRAG_DIM_ALPHA * progress * dragDim), {});
+            Render::GL::gl()->renderRect(renderContext(), toBox(thumbRender), CHyprColor(0.0, 0.0, 0.0, STRIP_DRAG_DIM_ALPHA * progress * dragDim), {});
         }
 
         if (entry.newWorkspaceSlot) {
@@ -14902,8 +14901,8 @@ void OverviewController::renderWorkspaceStrip() const {
             const Rect plusVertical =
                 makeRect(thumb.centerX() - plusThickness * 0.5, thumb.centerY() - plusArmLength * 0.5, plusThickness, plusArmLength);
             const CHyprColor plusColor = colorWithAlphaMultiplier(workspaceStripPlusColor(), progress);
-            g_pHyprOpenGL->renderRect(renderContext(), toBox(scaleRectForRender(plusHorizontal, renderMonitor)), plusColor, {});
-            g_pHyprOpenGL->renderRect(renderContext(), toBox(scaleRectForRender(plusVertical, renderMonitor)), plusColor, {});
+            Render::GL::gl()->renderRect(renderContext(), toBox(scaleRectForRender(plusHorizontal, renderMonitor)), plusColor, {});
+            Render::GL::gl()->renderRect(renderContext(), toBox(scaleRectForRender(plusVertical, renderMonitor)), plusColor, {});
         }
     }
 }

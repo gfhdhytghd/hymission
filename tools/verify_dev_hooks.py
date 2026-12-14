@@ -33,9 +33,9 @@ OVERVIEW = {
     'WorkspaceSwipeBeginFn': ('CWorkspaceSwipeGesture', 'begin'),
     'WorkspaceSwipeUpdateFn': ('CWorkspaceSwipeGesture', 'update'),
     'WorkspaceSwipeEndFn': ('CWorkspaceSwipeGesture', 'end'),
-    'UnifiedWorkspaceSwipeBeginFn': ('CUnifiedWorkspaceSwipeGesture', 'begin'),
-    'UnifiedWorkspaceSwipeUpdateFn': ('CUnifiedWorkspaceSwipeGesture', 'update'),
-    'UnifiedWorkspaceSwipeEndFn': ('CUnifiedWorkspaceSwipeGesture', 'end'),
+    'UnifiedWorkspaceSwipeBeginFn': ('Input::CUnifiedWorkspaceSwipeGesture', 'begin'),
+    'UnifiedWorkspaceSwipeUpdateFn': ('Input::CUnifiedWorkspaceSwipeGesture', 'update'),
+    'UnifiedWorkspaceSwipeEndFn': ('Input::CUnifiedWorkspaceSwipeGesture', 'end'),
     'ScrollMoveGestureBeginFn': ('CScrollMoveTrackpadGesture', 'begin'),
     'ScrollMoveGestureUpdateFn': ('CScrollMoveTrackpadGesture', 'update'),
     'ScrollMoveGestureEndFn': ('CScrollMoveTrackpadGesture', 'end'),
@@ -53,9 +53,9 @@ STAGE = {
     'SurfaceVisibleFn': ('CSurfacePassElement', 'visibleRegion'),
     'SurfaceUVFn': ('Render::IElementRenderer', 'calculateUVForSurface'),
     'ChangeWorkspaceFn': ('Monitor::CMonitor', 'changeWorkspace'),
-    'SwipeBeginFn': ('CUnifiedWorkspaceSwipeGesture', 'begin'),
-    'SwipeUpdateFn': ('CUnifiedWorkspaceSwipeGesture', 'update'),
-    'SwipeEndFn': ('CUnifiedWorkspaceSwipeGesture', 'end'),
+    'SwipeBeginFn': ('Input::CUnifiedWorkspaceSwipeGesture', 'begin'),
+    'SwipeUpdateFn': ('Input::CUnifiedWorkspaceSwipeGesture', 'update'),
+    'SwipeEndFn': ('Input::CUnifiedWorkspaceSwipeGesture', 'end'),
     'BlurFramebufferFn': ('Render::IHyprRenderer', 'blurMainFramebuffer'),
     'FadeoutsFn': ('Render::IHyprRenderer', 'renderFadeouts'),
 }
@@ -95,9 +95,9 @@ def main():
 #include <hyprland/src/desktop/state/ViewHitTester.hpp>
 #include <hyprland/src/layout/algorithm/tiled/scrolling/ScrollingAlgorithm.hpp>
 #include <hyprland/src/layout/supplementary/DragController.hpp>
-#include <hyprland/src/managers/input/UnifiedWorkspaceSwipeGesture.hpp>
-#include <hyprland/src/managers/input/trackpad/gestures/WorkspaceSwipeGesture.hpp>
-#include <hyprland/src/managers/input/trackpad/gestures/ScrollMoveGesture.hpp>
+#include <hyprland/src/input/UnifiedWorkspaceSwipeGesture.hpp>
+#include <hyprland/src/input/trackpad/gestures/WorkspaceSwipeGesture.hpp>
+#include <hyprland/src/input/trackpad/gestures/ScrollMoveGesture.hpp>
 #include <hyprland/src/animation/WorkspaceAnimationController.hpp>
 #include <hyprland/src/render/GLRenderer.hpp>
 #include <hyprland/src/render/ElementRenderer.hpp>

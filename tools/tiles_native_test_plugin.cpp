@@ -9,7 +9,7 @@
 #include <hyprland/src/render/gl/GLFramebuffer.hpp>
 #include <hyprland/src/render/pass/PassElement.hpp>
 #include <hyprland/src/event/EventBus.hpp>
-#include <hyprland/src/managers/input/UnifiedWorkspaceSwipeGesture.hpp>
+#include <hyprland/src/input/UnifiedWorkspaceSwipeGesture.hpp>
 #include <hyprland/src/pointer/PointerController.hpp>
 #include <hyprland/src/devices/IPointer.hpp>
 #include <hyprland/src/devices/IKeyboard.hpp>
@@ -19,7 +19,7 @@
 #include <hyprland/src/desktop/state/ViewState.hpp>
 #include <hyprland/src/desktop/state/ViewHitTester.hpp>
 #include <hyprland/src/desktop/state/GlobalWindowController.hpp>
-#include <hyprland/src/state/WorkspaceState.hpp>
+#include <hyprland/src/state/workspace/State.hpp>
 #include <hyprland/src/state/workspace/Resolver.hpp>
 #include <hyprland/src/output/Monitor.hpp>
 #include <hyprland/src/desktop/view/window/Window.hpp>
@@ -31,9 +31,9 @@
 #include <hyprland/src/layout/algorithm/Algorithm.hpp>
 #include <hyprland/src/layout/algorithm/TiledAlgorithm.hpp>
 #include <hyprland/src/layout/algorithm/tiled/scrolling/ScrollingAlgorithm.hpp>
-#include <hyprland/src/managers/input/InputManager.hpp>
-#include <hyprland/src/managers/SeatManager.hpp>
-#include <hyprland/src/managers/fullscreen/FullscreenController.hpp>
+#include <hyprland/src/input/InputManager.hpp>
+#include <hyprland/src/seat/SeatManager.hpp>
+#include <hyprland/src/fullscreen/FullscreenController.hpp>
 #include <hyprland/src/config/shared/actions/ConfigActions.hpp>
 extern "C" {
 #include <lua.h>
@@ -115,7 +115,7 @@ bool readFramePixels(Framebuffer& fb,std::vector<uint8_t>& bytes) {
 nlohmann::json nativeLayoutState() {
     nlohmann::json result=nlohmann::json::array();
     const auto box=[](const CBox& b) { return nlohmann::json{{"x",b.x},{"y",b.y},{"width",b.w},{"height",b.h}}; };
-    for (const auto& ws:State::workspaceState()->workspacesCopy()) {
+    for (const auto& ws:State::Workspace::state()->workspacesCopy()) {
         const auto space=ws->space();
         if (!space || !space->algorithm()) continue;
         nlohmann::json item{{"workspace",hymission::workspaceKey(ws)},{"work_area",box(space->workArea())}};
@@ -323,20 +323,20 @@ int profile(lua_State* L) {
 HANDLE fixtureHandle=nullptr;
 CFunctionHook* releaseHook=nullptr;
 int mouseReleases=0;
-void releaseButtons(CInputManager* input) {
+void releaseButtons(Input::CInputManager* input) {
     ++mouseReleases;
     reinterpret_cast<decltype(&releaseButtons)>(releaseHook->m_original)(input);
 }
 int workspaceChange(lua_State* L) {
     if (!releaseHook) {
-        const auto source=hymission::hooks::findSymbol(HyprlandAPI::findFunctionsByName(fixtureHandle,"releaseAllMouseButtons"),"CInputManager::releaseAllMouseButtons()",true);
+        const auto source=hymission::hooks::findSymbol(HyprlandAPI::findFunctionsByName(fixtureHandle,"releaseAllMouseButtons"),"Input::CInputManager::releaseAllMouseButtons()",true);
         if (source) releaseHook=HyprlandAPI::createFunctionHook(fixtureHandle,source,reinterpret_cast<void*>(&releaseButtons));
         if (!releaseHook || !releaseHook->hook()) return luaL_error(L,"test release spy unavailable");
     }
     const auto mon=Desktop::focusState()->monitor();
     const auto target=State::Workspace::resolver()->getWorkspaceTargetFromString(luaL_checkstring(L,1),mon);
-    auto ws=State::workspaceState()->find(target);
-    if (!ws) ws=State::workspaceState()->create(target,mon,true);
+    auto ws=State::Workspace::state()->find(target);
+    if (!ws) ws=State::Workspace::state()->create(target,mon,true);
     const int before=mouseReleases;
     mon->changeWorkspace(ws, static_cast<Monitor::eWorkspaceChangeProps>(Monitor::WORKSPACE_CHANGE_NO_MOUSE_MOVE | (lua_toboolean(L, 2) ? Monitor::WORKSPACE_CHANGE_INTERNAL : Monitor::WORKSPACE_CHANGE_UNKNOWN)));
     lua_pushinteger(L,mouseReleases-before);
@@ -353,19 +353,19 @@ int symbolReport(lua_State* L) {
     return 0;
 }
 int meta(lua_State* L) {
-    const auto keyboard=g_pSeatManager->m_keyboard.lock();
+    const auto keyboard=Seat::mgr()->m_keyboard.lock();
     if (!keyboard || !keyboard->m_xkbKeymap || !keyboard->m_xkbState) return luaL_error(L,"isolated keyboard unavailable");
     const auto index=xkb_keymap_mod_get_index(keyboard->m_xkbKeymap,XKB_MOD_NAME_LOGO);
     if (index==XKB_MOD_INVALID) return luaL_error(L,"isolated Meta modifier unavailable");
     const auto mask=lua_toboolean(L,1)?1u<<index:0;
     keyboard->m_modifiersState.depressed=mask;
     xkb_state_update_mask(keyboard->m_xkbState,mask,0,0,0,0,0);
-    g_pInputManager->onKeyboardMod(keyboard);
+    Input::mgr()->onKeyboardMod(keyboard);
     return 0;
 }
 int animationReport(lua_State* L) {
     nlohmann::json report=nlohmann::json::object();
-    for (const auto& ws:State::workspaceState()->workspacesCopy()) {
+    for (const auto& ws:State::Workspace::state()->workspacesCopy()) {
         const auto& offset=ws->m_renderOffset;
         const auto cfg=offset->getConfig().lock();
         const auto values=cfg?cfg->pValues.lock():nullptr;
@@ -381,7 +381,7 @@ int animationReport(lua_State* L) {
 }
 int workspaceAnimation(lua_State* L) {
     const auto target=State::Workspace::resolver()->getWorkspaceTargetFromString(luaL_checkstring(L,1),Desktop::focusState()->monitor());
-    const auto ws=State::workspaceState()->find(target);
+    const auto ws=State::Workspace::state()->find(target);
     if (!ws) return luaL_error(L,"test workspace not found");
     lua_createtable(L,0,5);
     lua_pushnumber(L,ws->m_renderOffset->value().x); lua_setfield(L,-2,"x");
@@ -400,8 +400,8 @@ int special(lua_State* L) {
         if (!specialWindow) return luaL_error(L,"no focused test window");
         specialOrigin=specialWindow->m_workspace;
         const auto target=State::Workspace::resolver()->getWorkspaceTargetFromString("special:tiles-test",mon);
-        auto ws=State::workspaceState()->find(target);
-        if (!ws) ws=State::workspaceState()->create(target,mon,true);
+        auto ws=State::Workspace::state()->find(target);
+        if (!ws) ws=State::Workspace::state()->create(target,mon,true);
         Desktop::globalWindowController()->moveWindowToWorkspace(specialWindow,ws);
         mon->setSpecialWorkspace(ws);
     } else {
@@ -426,7 +426,7 @@ int window(lua_State* L) {
         if (window->isFloating()) window->layoutTarget()->space()->algorithm()->setTargetGeom(geometry,window->layoutTarget());
         else window->layoutTarget()->setPositionGlobal(geometry);
         window->positionAnimation()->warp(); window->sizeAnimation()->warp();
-        g_pHyprRenderer->damageMonitor(window->m_monitor.lock());
+        Render::renderer()->damageMonitor(window->m_monitor.lock());
     } else if (action=="assert-hit") {
         const Vector2D point{luaL_checknumber(L,3),luaL_checknumber(L,4)};
         const auto hit=Desktop::viewState()->hitTest().windowAt(point,Desktop::View::ALLOW_FLOATING | Desktop::View::RESERVED_EXTENTS | Desktop::View::INPUT_EXTENTS);
@@ -459,7 +459,7 @@ int window(lua_State* L) {
 // Private native drag controller entry, the same owner used by mouse binds.
 int drag(lua_State* L) {
     const std::string action=luaL_checkstring(L,1);
-    auto* drag=g_layoutManager->dragController().get();
+    auto* drag=Layout::mgr()->dragController().get();
     if (action=="begin") {
         const std::string address=luaL_checkstring(L,2);
         PHLWINDOW window;
@@ -489,7 +489,7 @@ int resolveWorkspace(lua_State* L) {
     return 1;
 }
 int key(lua_State* L) {
-    const auto keyboard=g_pSeatManager->m_keyboard.lock();
+    const auto keyboard=Seat::mgr()->m_keyboard.lock();
     if (!keyboard) return luaL_error(L,"private keyboard unavailable");
     static uint32_t time=100;
     const uint32_t code=luaL_checkinteger(L,1);
@@ -500,7 +500,7 @@ int key(lua_State* L) {
 int trackpad(lua_State* L) {
     const std::string action=luaL_checkstring(L,1);
     static uint32_t time=1;
-    const auto pointer=g_pInputManager->m_pointers.empty()?nullptr:g_pInputManager->m_pointers.front();
+    const auto pointer=Input::mgr()->m_pointers.empty()?nullptr:Input::mgr()->m_pointers.front();
     if (!pointer) return luaL_error(L,"private compositor pointer unavailable");
     if (action=="begin") pointer->m_pointerEvents.swipeBegin.emit({.timeMs=time++,.fingers=4});
     else if (action=="update") pointer->m_pointerEvents.swipeUpdate.emit({.timeMs=time++,.fingers=4,.delta={luaL_optnumber(L,3,0.0),luaL_checknumber(L,2)}});
@@ -511,14 +511,14 @@ int trackpad(lua_State* L) {
 int swipe(lua_State* L) {
     const std::string action=luaL_checkstring(L,1);
     if (action=="begin" || action=="try_begin") {
-        const bool started=g_pUnifiedWorkspaceSwipe->begin(Desktop::focusState()->monitor());
-        const bool active=started && g_pUnifiedWorkspaceSwipe->isGestureInProgress();
+        const bool started=Input::workspaceSwipe()->begin(Desktop::focusState()->monitor());
+        const bool active=started && Input::workspaceSwipe()->isGestureInProgress();
         if (!active && action=="begin") return luaL_error(L,"native swipe did not begin");
         lua_pushboolean(L,active); return 1;
     }
-    if (action=="update") g_pUnifiedWorkspaceSwipe->update(luaL_checknumber(L,2));
-    else if (action=="end") g_pUnifiedWorkspaceSwipe->end();
-    else if (action=="cancel") g_pUnifiedWorkspaceSwipe->cancel();
+    if (action=="update") Input::workspaceSwipe()->update(luaL_checknumber(L,2));
+    else if (action=="end") Input::workspaceSwipe()->end();
+    else if (action=="cancel") Input::workspaceSwipe()->cancel();
     else return luaL_error(L,"unknown test swipe action");
     return 0;
 }
@@ -538,16 +538,16 @@ int focusResize(lua_State* L) {
 int pointer(lua_State* L) {
     const std::string action=luaL_checkstring(L,1);
     if (action.starts_with("device_")) {
-        const auto device=g_pInputManager->m_pointers.empty()?nullptr:g_pInputManager->m_pointers.front();
+        const auto device=Input::mgr()->m_pointers.empty()?nullptr:Input::mgr()->m_pointers.front();
         if (!device) return luaL_error(L,"private pointer unavailable");
         static uint32_t time=1000;
         const Vector2D pos{luaL_checknumber(L,2),luaL_checknumber(L,3)};
         if (action=="device_move") {
-            const auto delta=pos-g_pInputManager->getMouseCoordsInternal();
+            const auto delta=pos-Input::mgr()->getMouseCoordsInternal();
             device->m_pointerEvents.motion.emit({.timeMs=time++,.delta=delta,.unaccel=delta,.mouse=true,.device=device});
         } else device->m_pointerEvents.button.emit({.timeMs=time++,.button=BTN_LEFT,
             .state=action=="device_press"?WL_POINTER_BUTTON_STATE_PRESSED:WL_POINTER_BUTTON_STATE_RELEASED,.mouse=true});
-        lua_pushboolean(L,g_layoutManager->dragController()->target()!=nullptr); return 1;
+        lua_pushboolean(L,Layout::mgr()->dragController()->target()!=nullptr); return 1;
     }
     Event::SCallbackInfo info;
     if (action=="escape" || action=="tab" || action=="right" || action=="left") {
@@ -557,7 +557,7 @@ int pointer(lua_State* L) {
     } else {
         const Vector2D pos{luaL_checknumber(L,2),luaL_checknumber(L,3)};
         Pointer::pointerController()->warpTo(pos);
-        if (action=="native") g_pInputManager->refocus(pos);
+        if (action=="native") Input::mgr()->refocus(pos);
         else if (action=="move") Event::bus()->m_events.input.mouse.move.emit(pos,info);
         else {
             IPointer::SButtonEvent e{.button=BTN_LEFT,.state=action=="press"?WL_POINTER_BUTTON_STATE_PRESSED:WL_POINTER_BUTTON_STATE_RELEASED};
@@ -571,7 +571,7 @@ APICALL EXPORT std::string PLUGIN_API_VERSION() { return HYPRLAND_API_VERSION; }
 APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
     fixtureHandle=handle;
     captureDamageListener=Event::bus()->m_events.render.preChecks.listen([](PHLMONITOR monitor) {
-        if (recordingFrames && captureFullDamage && (captureMonitor.empty() || captureMonitor==monitor->m_name)) g_pHyprRenderer->damageMonitor(monitor);
+        if (recordingFrames && captureFullDamage && (captureMonitor.empty() || captureMonitor==monitor->m_name)) Render::renderer()->damageMonitor(monitor);
     });
     frameListener=Event::bus()->m_events.render.stage.listen([](Event::SRenderStageEvent event) { frameProfile.stage(event);
         // A partial workbuffer is undefined outside damage. Read the completed
@@ -611,7 +611,7 @@ APICALL EXPORT void PLUGIN_EXIT() {
     focusResizeListener.reset();
     if (profileLayoutHook) HyprlandAPI::removeFunctionHook(fixtureHandle,profileLayoutHook);
     if (profileSymbolsHook) HyprlandAPI::removeFunctionHook(fixtureHandle,profileSymbolsHook);
-    g_pUnifiedWorkspaceSwipe->cancel();
+    Input::workspaceSwipe()->cancel();
     if (releaseHook) HyprlandAPI::removeFunctionHook(fixtureHandle,releaseHook);
     releaseHook=nullptr;
 }

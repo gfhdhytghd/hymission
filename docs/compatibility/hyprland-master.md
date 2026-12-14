@@ -1,5 +1,17 @@
 # Hyprland compatibility baseline
 
+## Official `main` `eccffbcc` (2026-12-14, PR #61)
+
+- Target: official `hyprwm/Hyprland` `eccffbcc7508c351340039a99eb9350608ef154b` (aquamarine `409a2438`).
+- Source port by @miguelgargs (PR #61): globals moved to getters
+  (`Core::compositor()`, `Render::renderer()`, `Render::GL::gl()`,
+  `Layout::mgr()`), headers moved out of `managers/`, input, seat, event loop
+  and XWayland types namespaced, workspace state shim headers removed. Exact
+  hook symbol strings and test fixtures follow the new mangling.
+- Release build in the sandbox passed 21 CTests. The AArch64 hook test skipped
+  on x86_64, as on `6cea1c90`. The private compositor loaded the plugin, ran
+  the overview toggle twice and unloaded it. No live session.
+
 The flake follows official `hyprwm/Hyprland` `main` and currently locks
 `df40c0bd2c7c1dfa2cfd77e91c0f561500fdcc01` (aquamarine `a0228bb8`).
 The Release build against this revision passed 20 CTests. The AArch64 hook

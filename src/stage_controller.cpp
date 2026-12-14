@@ -50,11 +50,11 @@
 #include <hyprland/src/event/EventBus.hpp>
 #include <hyprland/src/layout/LayoutManager.hpp>
 #include <hyprland/src/layout/target/Target.hpp>
-#include <hyprland/src/managers/SeatManager.hpp>
-#include <hyprland/src/managers/SessionLockManager.hpp>
+#include <hyprland/src/seat/SeatManager.hpp>
+#include <hyprland/src/sessionLock/SessionLockManager.hpp>
 
-#include <hyprland/src/managers/eventLoop/EventLoopManager.hpp>
-#include <hyprland/src/managers/fullscreen/FullscreenController.hpp>
+#include <hyprland/src/eventLoop/EventLoopManager.hpp>
+#include <hyprland/src/fullscreen/FullscreenController.hpp>
 #include <hyprland/src/output/Monitor.hpp>
 #include <hyprland/src/render/OpenGL.hpp>
 #include <hyprland/src/render/Renderer.hpp>
@@ -63,7 +63,7 @@
 #include <hyprland/src/render/pass/RectPassElement.hpp>
 #include <hyprland/src/render/pass/TexPassElement.hpp>
 #include <hyprland/src/state/MonitorState.hpp>
-#include <hyprland/src/state/WorkspaceState.hpp>
+#include <hyprland/src/state/workspace/State.hpp>
 #include <hyprland/src/debug/log/Logger.hpp>
 #include <hyprutils/utils/ScopeGuard.hpp>
 
@@ -72,7 +72,7 @@
 #define private public
 #include <hyprland/src/layout/space/Space.hpp>
 #include <hyprland/src/layout/algorithm/tiled/scrolling/ScrollingAlgorithm.hpp>
-#include <hyprland/src/managers/input/UnifiedWorkspaceSwipeGesture.hpp>
+#include <hyprland/src/input/UnifiedWorkspaceSwipeGesture.hpp>
 #include "overview_controller.hpp"
 #undef private
 
@@ -92,7 +92,6 @@
 namespace hymission {
 
 namespace {
-using Render::GL::g_pHyprOpenGL;
 using Clock = std::chrono::steady_clock;
 
 stage::PreviewLayer previewLayer(const PHLWINDOW& window) {
@@ -186,12 +185,12 @@ bool sameBox(const CBox& a, const CBox& b) {
     return a.pos() == b.pos() && a.size() == b.size();
 }
 
-void stopTimer(SP<CEventLoopTimer>& timer) {
+void stopTimer(SP<EventLoop::CEventLoopTimer>& timer) {
     if (!timer)
         return;
     timer->cancel();
-    if (g_pEventLoopManager)
-        g_pEventLoopManager->removeTimer(timer);
+    if (EventLoop::mgr())
+        EventLoop::mgr()->removeTimer(timer);
     timer.reset();
 }
 
@@ -361,7 +360,7 @@ struct StageController::Impl {
         double previewRenderFPS = 0;
     };
     struct Swipe {
-        CUnifiedWorkspaceSwipeGesture* native = nullptr;
+        Input::CUnifiedWorkspaceSwipeGesture* native = nullptr;
         PHLMONITORREF monitor;
         tiles::Id tile = 0;
         PHLWORKSPACEREF origin;
@@ -396,9 +395,9 @@ struct StageController::Impl {
     using AddPassFn = void (*)(Render::CRenderContext&, UP<IPassElement>&&);
     using WorkspaceAnimationFn = void (*)(PHLWORKSPACE, Animation::Workspace::eAnimationType, bool, bool, std::optional<std::string>);
     using ChangeWorkspaceFn = void (*)(Monitor::CMonitor*, const PHLWORKSPACE&, Monitor::eWorkspaceChangeProps);
-    using SwipeBeginFn = bool (*)(CUnifiedWorkspaceSwipeGesture*, PHLMONITOR);
-    using SwipeUpdateFn = void (*)(CUnifiedWorkspaceSwipeGesture*, double);
-    using SwipeEndFn = void (*)(CUnifiedWorkspaceSwipeGesture*);
+    using SwipeBeginFn = bool (*)(Input::CUnifiedWorkspaceSwipeGesture*, PHLMONITOR);
+    using SwipeUpdateFn = void (*)(Input::CUnifiedWorkspaceSwipeGesture*, double);
+    using SwipeEndFn = void (*)(Input::CUnifiedWorkspaceSwipeGesture*);
     inline static Impl* instance = nullptr;
     inline static bool overviewRendering = false;
 
@@ -484,8 +483,8 @@ struct StageController::Impl {
     void restoreCanvasScroll(const PHLWORKSPACE& workspace);
     void beginCanvasActivation(const PHLWORKSPACE& workspace);
     std::unique_ptr<IdleTask> deferred;
-    SP<CEventLoopTimer> refreshTimer;
-    SP<CEventLoopTimer> motionTimer;
+    SP<EventLoop::CEventLoopTimer> refreshTimer;
+    SP<EventLoop::CEventLoopTimer> motionTimer;
     std::optional<bool> startupVisibility;
     std::optional<bool> runtimeVisible;
     double visibility = 1;
@@ -537,7 +536,7 @@ struct StageController::Impl {
 
     static WorkspaceKey blankWorkspaceKey() {
         WorkspaceKey highest=0;
-        for (const auto& workspace:State::workspaceState()->workspacesCopy())
+        for (const auto& workspace:State::Workspace::state()->workspacesCopy())
             if (workspace->type()!=Workspace::eWorkspaceType::SPECIAL)
                 highest=std::max(highest,workspaceKey(workspace));
         return highest<std::numeric_limits<WorkspaceKey>::max()?highest+1:WORKSPACE_INVALID;
@@ -769,7 +768,7 @@ struct StageController::Impl {
         data->centerOrFitCol(column);
         data->recalculate();
     }
-    static bool swipeBeginThunk(CUnifiedWorkspaceSwipeGesture* gesture, PHLMONITOR monitor) {
+    static bool swipeBeginThunk(Input::CUnifiedWorkspaceSwipeGesture* gesture, PHLMONITOR monitor) {
         auto* self = instance;
         if (sessionLocked())
             return self->swipeBeginOriginal(gesture, monitor);
@@ -847,7 +846,7 @@ struct StageController::Impl {
     }
     static void addPassThunk(Render::CRenderContext& ctx, UP<IPassElement>&& element) {
         RenderContextScope contextScope{ctx};
-        auto* renderer = g_pHyprRenderer.get();
+        auto* renderer = Render::renderer().get();
         auto* self = instance;
         if (sampledDecorationGradient)
             return;
@@ -911,7 +910,7 @@ struct StageController::Impl {
                 (self->dragHover && self->dragHover->window == window)))
             return;
         const auto original = reinterpret_cast<RenderWindowFn>(self->renderWindowHook->m_original);
-        const auto* drag = g_layoutManager->dragController().get();
+        const auto* drag = Layout::mgr()->dragController().get();
         const bool unclippedDrag = drag && drag->mode() == MBIND_MOVE && drag->target() && drag->target()->window() == window &&
             (drag->draggingTiled() || (TilesController::get() && TilesController::get()->enabled(monitor)));
         // Pinned floats and native cross-tile move drags stay above Stage,
@@ -1094,7 +1093,7 @@ void StageController::Impl::clearSwipe() {
     swipe.reset();
     if (auto* tiles=TilesController::get()) tiles->release(TilesController::Owner::Swipe);
     if (monitor)
-        g_pHyprRenderer->damageMonitor(monitor);
+        Render::renderer()->damageMonitor(monitor);
 }
 
 void StageController::Impl::prepareSwipe(const PHLWORKSPACE& target) {
@@ -1230,7 +1229,7 @@ void StageController::Impl::updateSwipe(double delta) {
     }
     if (std::abs(native->m_delta) < 0.001) {
         swipe->progress = 0;
-        g_pHyprRenderer->damageMonitor(monitor);
+        Render::renderer()->damageMonitor(monitor);
         return;
     }
     const bool left = native->m_delta < 0;
@@ -1253,7 +1252,7 @@ void StageController::Impl::updateSwipe(double delta) {
         if (!swipe->prepared || swipe->target != target || swipe->visual.active != id)
             prepareSwipe(target);
         swipe->progress = std::clamp(std::abs(native->m_delta) / distance, 0.0, 1.0);
-        g_pHyprRenderer->damageMonitor(monitor);
+        Render::renderer()->damageMonitor(monitor);
     } else {
         swipe->target.reset();
         swipe->prepared = false;
@@ -1266,7 +1265,7 @@ void StageController::Impl::updateSwipe(double delta) {
         endSwipe();
         swipeBeginThunk(native, monitor);
         // Native trackpad/touch owners keep the same session across segments,
-        // as CUnifiedWorkspaceSwipeGesture::update() does for native forever.
+        // as Input::CUnifiedWorkspaceSwipeGesture::update() does for native forever.
         native->m_sessionID = session;
     }
 }
@@ -1374,8 +1373,8 @@ void StageController::Impl::endSwipe() {
 }
 
 void StageController::Impl::damage(const Screen& screen) {
-    if (const auto monitor = screen.monitor.lock(); monitor && g_pHyprRenderer)
-        g_pHyprRenderer->damageMonitor(monitor);
+    if (const auto monitor = screen.monitor.lock(); monitor && Render::renderer())
+        Render::renderer()->damageMonitor(monitor);
 }
 
 bool StageController::Impl::installHooks() {
@@ -1429,7 +1428,7 @@ bool StageController::Impl::installHooks() {
     const auto changeWorkspace = find("changeWorkspace", "Monitor::CMonitor::changeWorkspace(Hyprutils::Memory::CSharedPointer<Workspace::CHLWorkspace> const&, Monitor::eWorkspaceChangeProps)");
     renderWindow = reinterpret_cast<RenderWindowFn>(find("renderWindow", "Render::IHyprRenderer::renderWindow(Render::CRenderContext&, Hyprutils::Memory::CSharedPointer<Desktop::View::CWindow>, Hyprutils::Memory::CSharedPointer<Monitor::CMonitor>, Render::SWindowRenderPresentation const&, std::chrono::time_point<std::chrono::_V2::steady_clock, std::chrono::duration<long, std::ratio<1l, 1000000000l> > > const&, bool, Render::eRenderPassMode, bool, bool)"));
     shouldBlur = reinterpret_cast<ShouldBlurFn>(find("shouldBlur", "Desktop::View::CWindow::shouldBlur(Render::SWindowRenderPresentation const&) const"));
-    if (area && drag && windowFocus && scrollFocus && hit && rounding && surfaceBox && surfaceVisible && surfaceUV && addPass && fadeouts && workspaceAnimation && changeWorkspace && renderWindow && shouldBlur && g_pHyprOpenGL) {
+    if (area && drag && windowFocus && scrollFocus && hit && rounding && surfaceBox && surfaceVisible && surfaceUV && addPass && fadeouts && workspaceAnimation && changeWorkspace && renderWindow && shouldBlur && Render::GL::gl()) {
         areaHook = hooks::create(handle, area, hooks::target(&recheckThunk));
         if (areaHook) areaHook->priority=10; // native -> tile geometry -> Stage reservation
         dragHook = hooks::create(handle, drag, hooks::target(&dragThunk));
@@ -1562,9 +1561,9 @@ void StageController::Impl::initialize() {
         }
         pointer();
         if (tileDragPending) info.cancelled=true;
-        const auto* drag = g_layoutManager->dragController().get();
-        if (!info.cancelled && hit(position).first && (!drag || !drag->target()) && !g_pInputManager->hasHeldButtons()) {
-            g_pSeatManager->setPointerFocus(nullptr, {});
+        const auto* drag = Layout::mgr()->dragController().get();
+        if (!info.cancelled && hit(position).first && (!drag || !drag->target()) && !Input::mgr()->hasHeldButtons()) {
+            Seat::mgr()->setPointerFocus(nullptr, {});
             info.cancelled = true;
         }
     }));
@@ -1596,7 +1595,7 @@ void StageController::Impl::initialize() {
         }
         if (event.state == WL_KEYBOARD_KEY_STATE_PRESSED)
             silentDropWindow.reset();
-        const auto* drag = g_layoutManager->dragController().get();
+        const auto* drag = Layout::mgr()->dragController().get();
         if (event.keycode == KEY_ESC && event.state == WL_KEYBOARD_KEY_STATE_PRESSED && thumbnailDrag) {
             thumbnailDrag.reset();
             clearDragHover();
@@ -1624,9 +1623,9 @@ void StageController::Impl::initialize() {
         else if (screen->suspended != (blocked() || !!monitor->m_activeSpecialWorkspace))
             request();
     }));
-    if (g_pSessionLockManager) {
-        listeners.emplace_back(g_pSessionLockManager->m_events.lock.listen([this] { cancelInput(); }));
-        listeners.emplace_back(g_pSessionLockManager->m_events.unlock.listen([this] { request(); }));
+    if (SessionLock::mgr()) {
+        listeners.emplace_back(SessionLock::mgr()->m_events.lock.listen([this] { cancelInput(); }));
+        listeners.emplace_back(SessionLock::mgr()->m_events.unlock.listen([this] { request(); }));
     }
     request();
 }
@@ -1641,12 +1640,12 @@ void StageController::Impl::cancelInput() {
     stopTimer(refreshTimer);
     stopTimer(motionTimer);
     clearSwipe();
-    if (g_pUnifiedWorkspaceSwipe) {
-        g_pUnifiedWorkspaceSwipe->cancel();
+    if (Input::workspaceSwipe()) {
+        Input::workspaceSwipe()->cancel();
 
     }
     // Release a native grab without running Stage's drop/activation tail.
-    if (auto* drag = g_layoutManager->dragController().get(); dragHook && drag && drag->target())
+    if (auto* drag = Layout::mgr()->dragController().get(); dragHook && drag && drag->target())
         reinterpret_cast<DragEndFn>(dragHook->m_original)(drag);
 
     clearDragHover();
@@ -1694,7 +1693,7 @@ void StageController::Impl::request(bool dirty) {
     if (shuttingDown || rendering)
         return;
     forceRefresh |= dirty;
-    if (deferred || !g_pEventLoopManager)
+    if (deferred || !EventLoop::mgr())
         return;
     deferred = IdleTask::later([this] {
         deferred.reset();
@@ -1752,7 +1751,7 @@ size_t StageController::Impl::referenceCardCount(const PHLMONITOR& monitor,const
 }
 
 std::vector<StageController::Impl::Card> StageController::Impl::cardsForWorkspace(const PHLMONITOR& monitor, const PHLWORKSPACE& activeWorkspace, WorkspaceKey pendingActive) const {
-    const auto workspaces = State::workspaceState()->workspacesCopy();
+    const auto workspaces = State::Workspace::state()->workspacesCopy();
     const bool showEmpty = setting("stage_show_empty", 0) != 0;
     std::vector<Card> targets;
     for (const auto& workspace : workspaces) {
@@ -1823,7 +1822,7 @@ void StageController::Impl::sync() {
 
     if (syncing || shuttingDown)
         return;
-    if (g_pHyprRenderer && renderContext().m_data.pMonitor) {
+    if (Render::renderer() && renderContext().m_data.pMonitor) {
         request(false);
         return;
     }
@@ -1849,11 +1848,11 @@ void StageController::Impl::sync() {
         if (wasEnabled) {
             for (const auto& screen : previous) {
                 if (const auto monitor = screen.monitor.lock()) {
-                    g_layoutManager->invalidateMonitorGeometries(monitor);
+                    Layout::mgr()->invalidateMonitorGeometries(monitor);
                     damage(screen);
                 }
             }
-            g_pInputManager->simulateMouseMovement();
+            Input::mgr()->simulateMouseMovement();
         }
         forceRefresh = false;
         syncing = false;
@@ -1893,7 +1892,7 @@ void StageController::Impl::sync() {
     if (changedMode)
         clearSwipe();
     smartisan = nextSmartisan;
-    auto* drag = g_layoutManager->dragController().get();
+    auto* drag = Layout::mgr()->dragController().get();
     const auto dragged = drag && drag->mode() == MBIND_MOVE && drag->target() ? drag->target()->window() : nullptr;
     if (dragged != lastDragged) {
         cancelDrop = false;
@@ -2083,7 +2082,7 @@ void StageController::Impl::sync() {
     }
         } // each tile
     for (const auto& monitor : relayout) {
-        g_layoutManager->invalidateMonitorGeometries(monitor);
+        Layout::mgr()->invalidateMonitorGeometries(monitor);
         for (const auto& screen:screens) if (screen.monitor==monitor && screen.geometry.enabled())
             correctFloating(monitor,desktop(screen),screen.tile?screenWorkspace(screen):nullptr);
     }
@@ -2121,10 +2120,10 @@ void StageController::Impl::armRefresh() {
         return;
 
     stopTimer(refreshTimer);
-    if (!enabled || !g_pEventLoopManager)
+    if (!enabled || !EventLoop::mgr())
         return;
     const auto interval = std::clamp(setting("stage_refresh_ms", 16), 1L, 16L);
-    refreshTimer = makeShared<CEventLoopTimer>(std::chrono::milliseconds(interval), [this, interval](SP<CEventLoopTimer> timer, void*) {
+    refreshTimer = makeShared<EventLoop::CEventLoopTimer>(std::chrono::milliseconds(interval), [this, interval](SP<EventLoop::CEventLoopTimer> timer, void*) {
         if (sessionLocked() || shuttingDown)
             return;
         if (!deferred) {
@@ -2145,7 +2144,7 @@ void StageController::Impl::armRefresh() {
         if (refreshTimer == timer)
             timer->updateTimeout(std::chrono::milliseconds(interval));
     }, nullptr);
-    g_pEventLoopManager->addTimer(refreshTimer);
+    EventLoop::mgr()->addTimer(refreshTimer);
 }
 
 void StageController::Impl::armMotion() {
@@ -2154,11 +2153,11 @@ void StageController::Impl::armMotion() {
 
     if (motionTimer || !enabled)
         return;
-    motionTimer = makeShared<CEventLoopTimer>(std::chrono::milliseconds(16), [this](SP<CEventLoopTimer>, void*) {
+    motionTimer = makeShared<EventLoop::CEventLoopTimer>(std::chrono::milliseconds(16), [this](SP<EventLoop::CEventLoopTimer>, void*) {
         stopTimer(motionTimer);
         motion();
     }, nullptr);
-    g_pEventLoopManager->addTimer(motionTimer);
+    EventLoop::mgr()->addTimer(motionTimer);
 }
 
 void StageController::Impl::motion() {
@@ -2192,13 +2191,13 @@ void StageController::Impl::motion() {
                 if (p >= 1)
                     clearSwipe();
             }
-            g_pHyprRenderer->damageMonitor(monitor);
+            Render::renderer()->damageMonitor(monitor);
             again = swipe.has_value();
         }
     }
-    auto* drag = g_layoutManager->dragController().get();
+    auto* drag = Layout::mgr()->dragController().get();
     const bool dragging = thumbnailDrag || (drag && drag->mode() == MBIND_MOVE && drag->target()) || (reorderArmed && dragReorder());
-    const auto point = g_pInputManager->getMouseCoordsInternal();
+    const auto point = Input::mgr()->getMouseCoordsInternal();
     for (auto& screen : screens) {
         if (screen.paneTransition) {
             const auto elapsed = std::chrono::duration<double, std::milli>(now - screen.paneStart).count();
@@ -2317,13 +2316,13 @@ void StageController::Impl::pointer() {
 
     if (!enabled || rendering || (inputSuppressed && inputSuppressed()))
         return;
-    const auto point = g_pInputManager->getMouseCoordsInternal();
+    const auto point = Input::mgr()->getMouseCoordsInternal();
     auto [hoveredScreen, index] = hit(point);
     if (auto* column=tileColumn(point); column && (tileDragCandidate || tileDragPending)) {
         hoveredScreen=column; index=cardHit(*column,point);
     }
     if (tileDragCandidate && !tileDragPending && !thumbnailDrag &&
-        !(g_pInputManager->getModsFromAllKBs() & Input::HL_MODIFIER_META) && point.distanceSq(tileDragPress)>64) {
+        !(Input::mgr()->getModsFromAllKBs() & Input::HL_MODIFIER_META) && point.distanceSq(tileDragPress)>64) {
         auto* tiles=TilesController::get();
         const auto columnMonitor=hoveredScreen?hoveredScreen->monitor.lock():nullptr;
         const auto column=hoveredScreen?hoveredScreen->tile:0;
@@ -2335,7 +2334,7 @@ void StageController::Impl::pointer() {
                 tileDragPending=true;
                 pressed.reset(); pressedSyntheticId=0; reorderArmed=false; cancelDrop=false; clearReorderPreview();
                 thumbnailDrag.reset(); clearDragHover();
-                g_pSeatManager->setPointerFocus(nullptr,{});
+                Seat::mgr()->setPointerFocus(nullptr,{});
             }
         }
     }
@@ -2344,7 +2343,7 @@ void StageController::Impl::pointer() {
         if (!tiles || !tiles->updateTransfer(hoveredScreen?tileDragOrigin.middle():point)) {
             tileDragPending=false; tileDragWorkspace.reset(); tileDragClicked.reset();
         } else {
-            if (auto mon=tileDragMonitor.lock()) g_pHyprRenderer->damageMonitor(mon);
+            if (auto mon=tileDragMonitor.lock()) Render::renderer()->damageMonitor(mon);
             armMotion();
         }
         return;
@@ -2381,7 +2380,7 @@ void StageController::Impl::pointer() {
         updateReorderPreview();
         armMotion();
     }
-    auto* drag = g_layoutManager->dragController().get();
+    auto* drag = Layout::mgr()->dragController().get();
     if (drag && drag->mode() == MBIND_MOVE && drag->target()) {
         const auto window = drag->target()->window();
         if (lastDragged != window)
@@ -2414,9 +2413,9 @@ void StageController::Impl::clearDragHover() {
     if (!dragHover)
         return;
     if (const auto monitor = dragHover->monitor.lock())
-        g_pHyprRenderer->damageMonitor(monitor);
+        Render::renderer()->damageMonitor(monitor);
     if (const auto window = dragHover->window.lock(); window && window->m_monitor)
-        g_pHyprRenderer->damageMonitor(window->m_monitor.lock());
+        Render::renderer()->damageMonitor(window->m_monitor.lock());
     dragHover.reset();
 }
 
@@ -2435,14 +2434,14 @@ void StageController::Impl::traceDrop(const char* phase, const PHLWINDOW& window
 }
 
 void StageController::Impl::updateDragHover() {
-    const auto* drag = g_layoutManager->dragController().get();
+    const auto* drag = Layout::mgr()->dragController().get();
     const auto dragged = drag && drag->mode() == MBIND_MOVE && drag->target() ? drag->target()->window() : nullptr;
     const auto window = thumbnailDrag ? thumbnailDrag.lock() : dragged ? dragged :
         dragHover && dragHover->returningToNative ? dragHover->window.lock() : nullptr;
     // Native move drags temporarily float tiled windows; retain their original policy.
     const bool tiled = window && ((dragHover && dragHover->window == window && dragHover->tiled) ||
         (dragged == window && drag->draggingTiled()) || !window->isFloating());
-    const auto pointer = g_pInputManager->getMouseCoordsInternal();
+    const auto pointer = Input::mgr()->getMouseCoordsInternal();
     auto [screen, index] = hit(pointer);
     bool onDesktop = false;
     if (thumbnailDrag && !screen) {
@@ -2480,7 +2479,7 @@ void StageController::Impl::updateDragHover() {
                 dragHover->edgeTransfer = !tiled;
             }
             if (const auto oldMonitor = dragHover->monitor.lock())
-                g_pHyprRenderer->damageMonitor(oldMonitor);
+                Render::renderer()->damageMonitor(oldMonitor);
             dragHover->monitor = window->m_monitor;
             dragHover->toViewport = desktopViewport(*nativeScreen);
             dragHover->to = setting("stage_window_decorations", 0) ? window->getFullWindowBoundingBox() :
@@ -2529,9 +2528,9 @@ void StageController::Impl::updateDragHover() {
     } else
         dragHover->to = target;
     dragHover->toViewport = onDesktop ? desktopViewport(*screen) : cardViewport(*screen,card);
-    g_pHyprRenderer->damageMonitor(monitor);
+    Render::renderer()->damageMonitor(monitor);
     if (window->m_monitor != monitor)
-        g_pHyprRenderer->damageMonitor(window->m_monitor.lock());
+        Render::renderer()->damageMonitor(window->m_monitor.lock());
     armMotion();
 }
 
@@ -2546,8 +2545,8 @@ void StageController::Impl::button(const IPointer::SButtonEvent& event, Event::S
     // retained swallowed release, when the tiles capability is disabled.
     if (!tileMode && suppressed) return;
     if (tileMode && !suppressed && event.button==BTN_LEFT && event.state==WL_POINTER_BUTTON_STATE_RELEASED &&
-        (tileDragCandidate || tileDragPending) && g_pInputManager->getMouseCoordsInternal().distanceSq(tileDragPress)>64) {
-        const auto point=g_pInputManager->getMouseCoordsInternal();
+        (tileDragCandidate || tileDragPending) && Input::mgr()->getMouseCoordsInternal().distanceSq(tileDragPress)>64) {
+        const auto point=Input::mgr()->getMouseCoordsInternal();
         if (auto* column=tileColumn(point)) {
             auto* controller=TilesController::get();
             const auto targetMonitor=column->monitor.lock();
@@ -2628,7 +2627,7 @@ void StageController::Impl::button(const IPointer::SButtonEvent& event, Event::S
         if (event.button == BTN_LEFT) pressed.reset();
         const auto pressedSynthetic = std::exchange(pressedSyntheticId, 0);
 
-        const auto [screen, indexRaw] = hit(g_pInputManager->getMouseCoordsInternal(), !reorderArmed);
+        const auto [screen, indexRaw] = hit(Input::mgr()->getMouseCoordsInternal(), !reorderArmed);
         info.cancelled = true;
         std::optional<std::size_t> index = indexRaw;
         if (event.button == BTN_LEFT && screen && reorderArmed && screen->monitor.lock() == pressMonitor.lock()) {
@@ -2644,7 +2643,7 @@ void StageController::Impl::button(const IPointer::SButtonEvent& event, Event::S
                 // stage_drag_reorder, a drop on another slot renumbers the
                 // workspaces; the card then returns to its (new) numbered slot.
                 const auto tile = screen->tile;
-                const auto ghosts = sidebarGhostSlots(dragMembers,g_pInputManager->getMouseCoordsInternal());
+                const auto ghosts = sidebarGhostSlots(dragMembers,Input::mgr()->getMouseCoordsInternal());
                 if (screen->monitor.lock() == pressMonitor.lock() && commitReorder(*screen, workspace))
                     sync();
                 returnSidebarCard(workspace,pressMonitor.lock(),tile,ghosts,dragMembers);
@@ -2652,9 +2651,9 @@ void StageController::Impl::button(const IPointer::SButtonEvent& event, Event::S
                 // Resolve the topmost visible preview before activating: switching
                 // workspaces rebuilds cards and can invalidate this reference.
                 PHLWINDOW clicked;
-                if (!reorderArmed && card.previewsReady && cardHit(*screen, g_pInputManager->getMouseCoordsInternal()) == index) {
+                if (!reorderArmed && card.previewsReady && cardHit(*screen, Input::mgr()->getMouseCoordsInternal()) == index) {
                     const Vector2D origin{sidebar(*screen).x + screen->geometry.padding, screen->base.y + cardTop(*screen, *index)};
-                    const auto point = g_pInputManager->getMouseCoordsInternal();
+                    const auto point = Input::mgr()->getMouseCoordsInternal();
                     for (auto it = card.previews.rbegin(); it != card.previews.rend(); ++it) {
                         const auto window = it->window.lock();
                         if (!window || !window->mapped() || window->isHidden() || static_cast<bool>(window->m_state & Desktop::View::WINDOW_STATE_PINNED) || window->m_workspace != workspace ||
@@ -2699,26 +2698,26 @@ void StageController::Impl::button(const IPointer::SButtonEvent& event, Event::S
     }
     // Releases belonging to a press outside the strip (including application
     // file/text drag-and-drop) must reach the existing grab unchanged.
-    if (event.state == WL_POINTER_BUTTON_STATE_RELEASED || info.cancelled || g_pInputManager->hasHeldButtons())
+    if (event.state == WL_POINTER_BUTTON_STATE_RELEASED || info.cancelled || Input::mgr()->hasHeldButtons())
         return;
-    auto* drag = g_layoutManager->dragController().get();
+    auto* drag = Layout::mgr()->dragController().get();
     if (drag && drag->target())
         return; // native grab must receive its release exactly once
-    const auto [screen, index] = hit(g_pInputManager->getMouseCoordsInternal(),
-        !reorderArmed && !(g_pInputManager->getModsFromAllKBs() & Input::HL_MODIFIER_META));
+    const auto [screen, index] = hit(Input::mgr()->getMouseCoordsInternal(),
+        !reorderArmed && !(Input::mgr()->getModsFromAllKBs() & Input::HL_MODIFIER_META));
     if (!screen)
         return;
     info.cancelled = true;
     swallowedButtons.insert(event.button);
     if (event.button == BTN_LEFT && event.state == WL_POINTER_BUTTON_STATE_PRESSED) {
         if (auto* tiles=TilesController::get(); tiles && tiles->available() && index && screen->tile && !thumbnailDrag &&
-            !(g_pInputManager->getModsFromAllKBs() & Input::HL_MODIFIER_META)) {
+            !(Input::mgr()->getModsFromAllKBs() & Input::HL_MODIFIER_META)) {
             const auto& card=screen->cards[*index];
             auto workspace=card.workspace.lock();
             const Vector2D origin{sidebar(*screen).x+screen->geometry.padding,screen->base.y+cardTop(*screen,*index)};
             const CBox cardBox{origin,{screen->geometry.cardWidth,screen->geometry.cardHeight}};
             PHLWINDOW clicked;
-            for (auto it=card.previews.rbegin();it!=card.previews.rend();++it) if (auto w=it->window.lock();w && it->target.copy().translate(origin).containsPoint(g_pInputManager->getMouseCoordsInternal())) { clicked=w; break; }
+            for (auto it=card.previews.rbegin();it!=card.previews.rend();++it) if (auto w=it->window.lock();w && it->target.copy().translate(origin).containsPoint(Input::mgr()->getMouseCoordsInternal())) { clicked=w; break; }
             std::vector<PHLWINDOW> members;
             if (clicked) {
                 if (const auto group=clicked->grouping().group()) { for (const auto& ref:group->windows()) if (auto w=ref.lock()) members.push_back(w); }
@@ -2729,16 +2728,16 @@ void StageController::Impl::button(const IPointer::SButtonEvent& event, Event::S
             tileDragCandidate=workspace!=nullptr;
             tileDragMembers.clear();
             for (const auto& w:members) tileDragMembers.push_back(w);
-            tileDragOrigin=cardBox; tileDragPress=g_pInputManager->getMouseCoordsInternal();
+            tileDragOrigin=cardBox; tileDragPress=Input::mgr()->getMouseCoordsInternal();
             tileDragWorkspace=workspace; tileDragClicked=clicked; tileDragMonitor=screen->monitor; tileDragSource=screen->tile;
         }
-        if (index && cardHit(*screen, g_pInputManager->getMouseCoordsInternal()) == index && (g_pInputManager->getModsFromAllKBs() & Input::HL_MODIFIER_META)) {
+        if (index && cardHit(*screen, Input::mgr()->getMouseCoordsInternal()) == index && (Input::mgr()->getModsFromAllKBs() & Input::HL_MODIFIER_META)) {
             const auto& card = screen->cards[*index];
             const Vector2D origin{sidebar(*screen).x + screen->geometry.padding, screen->base.y + cardTop(*screen, *index)};
             for (auto it = card.previews.rbegin(); it != card.previews.rend(); ++it) {
                 const auto window = it->window.lock();
                 const auto box = it->target.copy().translate(origin);
-                if (!window || !window->mapped() || window->isHidden() || static_cast<bool>(window->m_state & Desktop::View::WINDOW_STATE_PINNED) || !box.containsPoint(g_pInputManager->getMouseCoordsInternal()))
+                if (!window || !window->mapped() || window->isHidden() || static_cast<bool>(window->m_state & Desktop::View::WINDOW_STATE_PINNED) || !box.containsPoint(Input::mgr()->getMouseCoordsInternal()))
                     continue;
                 thumbnailDrag = window;
                 if (auto* tiles=TilesController::get();tiles && tiles->available()) {
@@ -2752,7 +2751,7 @@ void StageController::Impl::button(const IPointer::SButtonEvent& event, Event::S
                 dragHover = DragHover{window, screen->monitor, card.workspace, card.syntheticId, box, box, Clock::now()};
                 dragHover->tiled = !window->isFloating();
                 dragHover->fromViewport = dragHover->toViewport = cardViewport(*screen,CBox{origin, {screen->geometry.cardWidth, screen->geometry.cardHeight}});
-                g_pSeatManager->setPointerFocus(nullptr, {});
+                Seat::mgr()->setPointerFocus(nullptr, {});
                 armMotion();
                 damage(*screen);
                 return;
@@ -2761,7 +2760,7 @@ void StageController::Impl::button(const IPointer::SButtonEvent& event, Event::S
         }
         pressed = index ? screen->cards[*index].workspace : PHLWORKSPACEREF{};
         pressedSyntheticId = index ? screen->cards[*index].syntheticId : 0;
-        pressPoint = g_pInputManager->getMouseCoordsInternal();
+        pressPoint = Input::mgr()->getMouseCoordsInternal();
         pressMonitor = screen->monitor;
         reorderArmed = false;
     }
@@ -2774,7 +2773,7 @@ void StageController::Impl::axis(const IPointer::SAxisEvent& event, Event::SCall
     silentDropWindow.reset();
     if (info.cancelled)
         return;
-    const auto [screen, index] = hit(g_pInputManager->getMouseCoordsInternal());
+    const auto [screen, index] = hit(Input::mgr()->getMouseCoordsInternal());
     if (!screen)
         return;
     info.cancelled = true;
@@ -2807,7 +2806,7 @@ void StageController::Impl::finishThumbnailDrag() {
     const bool edgeTransfer = dragHover && dragHover->edgeTransfer;
     const CBox from = box(frame.window);
     Vector2D center = dragHover && (edgeTransfer || dragHover->onDesktop) ? dragHover->to.middle() : from.middle();
-    if (const auto [screen, index] = hit(g_pInputManager->getMouseCoordsInternal()); screen && index) {
+    if (const auto [screen, index] = hit(Input::mgr()->getMouseCoordsInternal()); screen && index) {
         const auto area = desktop(*screen);
         const auto mapped = stage::mapPreviewCenter(
             {sidebar(*screen).x + screen->geometry.padding, screen->base.y + cardTop(*screen, *index),
@@ -2855,7 +2854,7 @@ void StageController::Impl::activate(const PHLWORKSPACE& workspace, bool cardCli
         return;
     hoverCenterGuardWorkspace.reset();
     if (auto* tiles=TilesController::get(); tiles && tiles->enabled(monitor)) {
-        const auto [column,index]=hit(g_pInputManager->getMouseCoordsInternal(),true);
+        const auto [column,index]=hit(Input::mgr()->getMouseCoordsInternal(),true);
         const auto id=column && column->monitor==monitor?column->tile:tiles->preferredTile(workspace,monitor);
         if (id && tiles->activate(monitor,id,workspace)) { request(); return; }
     }
@@ -2864,7 +2863,7 @@ void StageController::Impl::activate(const PHLWORKSPACE& workspace, bool cardCli
     monitor->changeWorkspace(workspace, Monitor::WORKSPACE_CHANGE_NO_MOUSE_MOVE);
     if (cardClick && switched && scrollingWorkspace(workspace) && setting("stage_click_hover_recenter_guard", 1)) {
         hoverCenterGuardWorkspace = workspace;
-        hoverCenterGuardX = g_pInputManager->getMouseCoordsInternal().x;
+        hoverCenterGuardX = Input::mgr()->getMouseCoordsInternal().x;
     }
     request();
 }
@@ -2886,7 +2885,7 @@ bool StageController::Impl::endDrag(Layout::Supplementary::CDragStateController*
     // With a zero threshold, motion never sets it again: dragging is immediate.
     const bool thresholdReached = numberSetting("binds:drag_threshold", 0) <= 0 || drag->dragThresholdReached();
     if (enabled && !cancelDrop && drag->mode() == MBIND_MOVE && thresholdReached && drag->target()) {
-        const auto point=g_pInputManager->getMouseCoordsInternal();
+        const auto point=Input::mgr()->getMouseCoordsInternal();
         auto [screen, index] = hit(point);
         if (auto* column=tileColumn(point)) { screen=column; index=cardHit(*column,point); }
         if (screen && index) {
@@ -2896,7 +2895,7 @@ bool StageController::Impl::endDrag(Layout::Supplementary::CDragStateController*
                     destination = ensureWorkspace(cardMonitor, screen->cards[*index].syntheticId);
             }
             window = drag->target()->window();
-            const auto pointer = g_pInputManager->getMouseCoordsInternal();
+            const auto pointer = Input::mgr()->getMouseCoordsInternal();
             const auto& geometry = screen->geometry;
             const auto band = sidebar(*screen);
             const auto area = desktop(*screen);
@@ -2971,7 +2970,7 @@ void StageController::Impl::finishDrop(const PHLWORKSPACE& destination, const PH
         traceDrop("move_window", window, destination);
         if (!sameWorkspace) {
             auto* tiles=TilesController::get();
-            auto* column=tileColumn(g_pInputManager->getMouseCoordsInternal());
+            auto* column=tileColumn(Input::mgr()->getMouseCoordsInternal());
             if (tiles && tiles->available() && column && column->monitor==monitor) {
                 if (!tiles->moveWindows({window},monitor,column->tile,destination)) return;
             } else
@@ -3068,7 +3067,7 @@ void StageController::Impl::finishDrop(const PHLWORKSPACE& destination, const PH
 }
 
 void StageController::Impl::correctFloating(const PHLMONITOR& monitor, const CBox& desktop, const PHLWORKSPACE& workspace) {
-    const auto* drag = g_layoutManager->dragController().get();
+    const auto* drag = Layout::mgr()->dragController().get();
     for (const auto& window : Desktop::windowState()->windows()) {
         if ((workspace && (window->m_workspace!=workspace || static_cast<bool>(window->m_state & Desktop::View::WINDOW_STATE_PINNED))) || !window->mapped() || !window->isFloating() || window->m_monitor != monitor || window->onSpecialWorkspace() || Fullscreen::controller()->isFullscreen(window) ||
             (drag && drag->target() && drag->target()->window() == window))
@@ -3147,7 +3146,7 @@ void StageController::Impl::draw(const PHLMONITOR& monitor) {
         if (!sidebarProgress || !sidebarProgress(monitor)) {
             for (auto& screen:screens) if (screen.monitor==monitor) {
                 drawingScreen=&screen;
-                if (auto* visual=visualScreenFor(monitor); visual && hooksReady && !renderBlocked(monitor) && !rendering && g_pHyprOpenGL)
+                if (auto* visual=visualScreenFor(monitor); visual && hooksReady && !renderBlocked(monitor) && !rendering && Render::GL::gl())
                     drawFlights(*visual,monitor);
             }
         }
@@ -3158,7 +3157,7 @@ void StageController::Impl::draw(const PHLMONITOR& monitor) {
 }
 void StageController::Impl::drawOne(const PHLMONITOR& monitor) {
     auto* screen = visualScreenFor(monitor);
-    if (!screen || !hooksReady || renderBlocked(monitor) || rendering || !g_pHyprOpenGL)
+    if (!screen || !hooksReady || renderBlocked(monitor) || rendering || !Render::GL::gl())
         return;
     screen->capturePreviews.clear();
     const auto now = Clock::now();
@@ -3215,8 +3214,8 @@ void StageController::Impl::drawOne(const PHLMONITOR& monitor) {
                 return std::lround(radius * monitor->m_scale);
             });
             renderContext().m_data.clipBox = stripClip;
-            g_pHyprOpenGL->renderRect(renderContext(), physical(box), accent.modifyA(0.12F), {.round = ringRound, .roundingPower = 2.0F});
-            g_pHyprOpenGL->renderBorder(renderContext(), physical(box), Config::CGradientValueData{accent},
+            Render::GL::gl()->renderRect(renderContext(), physical(box), accent.modifyA(0.12F), {.round = ringRound, .roundingPower = 2.0F});
+            Render::GL::gl()->renderBorder(renderContext(), physical(box), Config::CGradientValueData{accent},
                 {.round = ringRound, .roundingPower = 2.0F, .borderSize = 2, .a = 0.9F, .outerRound = -1});
             continue;
         }
@@ -3231,14 +3230,14 @@ void StageController::Impl::drawOne(const PHLMONITOR& monitor) {
             if (clustered(*screen)) {
                 // All columns share the monitor aspect ratio. Wallpaper fills
                 // the card while the tile-local workspace is centered within it.
-                g_pHyprOpenGL->renderTexture(renderContext(), screen->background->getTexture(), physical(box), {.a = 1.0F});
+                Render::GL::gl()->renderTexture(renderContext(), screen->background->getTexture(), physical(box), {.a = 1.0F});
             } else if (deskRect.w > 0 && deskRect.h > 0) {
                 const double sx = box.w / deskRect.w;
                 const double sy = box.h / deskRect.h;
                 const CBox backdropBox{box.x - (deskRect.x - monitor->m_position.x) * sx,
                                        box.y - (deskRect.y - monitor->m_position.y) * sy,
                                        monitor->m_size.x * sx, monitor->m_size.y * sy};
-                g_pHyprOpenGL->renderTexture(renderContext(), screen->background->getTexture(), physical(backdropBox), {.a = 1.0F});
+                Render::GL::gl()->renderTexture(renderContext(), screen->background->getTexture(), physical(backdropBox), {.a = 1.0F});
             }
         }
         if (!workspace) {
@@ -3287,9 +3286,9 @@ void StageController::Impl::drawOne(const PHLMONITOR& monitor) {
                 const auto ringBox = physical(CBox{box.x - 2, box.y - 2, box.w + 4, box.h + 4});
                 const auto haloBox = physical(CBox{box.x - 7, box.y - 7, box.w + 14, box.h + 14});
                 renderContext().m_data.clipBox = outputClip;
-                g_pHyprOpenGL->renderBorder(renderContext(), haloBox, Config::CGradientValueData{glow.modifyA(static_cast<float>(glow.a * 0.30))},
+                Render::GL::gl()->renderBorder(renderContext(), haloBox, Config::CGradientValueData{glow.modifyA(static_cast<float>(glow.a * 0.30))},
                     {.round = ringRound(5), .roundingPower = 2.0F, .borderSize = 5, .a = 0.5F, .outerRound = -1});
-                g_pHyprOpenGL->renderBorder(renderContext(), ringBox, Config::CGradientValueData{glow},
+                Render::GL::gl()->renderBorder(renderContext(), ringBox, Config::CGradientValueData{glow},
                     {.round = ringRound(1), .roundingPower = 2.0F, .borderSize = 2, .a = 1.0F, .outerRound = -1});
                 renderContext().m_data.clipBox = stripClip;
             }
@@ -3300,8 +3299,8 @@ void StageController::Impl::drawOne(const PHLMONITOR& monitor) {
                     return std::lround(radius * monitor->m_scale);
                 });
                 renderContext().m_data.clipBox = outputClip;
-                g_pHyprOpenGL->renderRect(renderContext(), physical(box), accent.modifyA(0.18F), {});
-                g_pHyprOpenGL->renderBorder(renderContext(), physical(box), Config::CGradientValueData{accent},
+                Render::GL::gl()->renderRect(renderContext(), physical(box), accent.modifyA(0.18F), {});
+                Render::GL::gl()->renderBorder(renderContext(), physical(box), Config::CGradientValueData{accent},
                     {.round = hoverRingRound, .roundingPower = 2.0F, .borderSize = 2, .a = 0.9F, .outerRound = -1});
                 renderContext().m_data.clipBox = stripClip;
             }
@@ -3394,7 +3393,7 @@ void StageController::Impl::drawSidebarGhost(const PHLMONITOR& monitor) {
     const bool transfer=tiles && tiles->transferDragging();
     if (!sidebarDrag && !transfer) return;
     const auto members=sidebarDrag?sidebarDragWindows():tiles->transferMembers();
-    const auto point=sidebarDrag?g_pInputManager->getMouseCoordsInternal():tiles->transferPoint();
+    const auto point=sidebarDrag?Input::mgr()->getMouseCoordsInternal():tiles->transferPoint();
     if (!monitor->logicalBox().containsPoint(point)) return;
     const CBox clip{{},monitor->m_transformedSize};
     for (const auto& slot:sidebarGhostSlots(members,point))
@@ -3459,7 +3458,7 @@ double StageController::Impl::previewOffset(const Card& card) const {
 void StageController::Impl::updateReorderPreview() {
     const auto workspace = pressed.lock();
     const bool active = reorderArmed && workspace && workspace->numberedID() && dragReorder();
-    const auto point = g_pInputManager->getMouseCoordsInternal();
+    const auto point = Input::mgr()->getMouseCoordsInternal();
     for (auto& screen : screens) {
         std::optional<std::size_t> source, target;
         if (active && screen.monitor.lock() == pressMonitor.lock()) {
@@ -4048,7 +4047,7 @@ void StageController::Impl::drawWindowPasses(StageWindowPassElement::Elements& e
             // partially repainted window itself at disjoint damage boundaries.
             if (optimize && edgeEffect.backdrop())
                 *optimize = true;
-            g_pHyprRenderer->draw(renderContext(), element, damage);
+            Render::renderer()->draw(renderContext(), element, damage);
         }
     });
     if (auto* tiles=TilesController::get(); tiles && tiles->enabled(monitor)) {
@@ -4168,7 +4167,7 @@ void StageController::Impl::drawPreview(const PHLWINDOW& window, const PHLMONITO
         data.texture = surface->m_current.texture;
         data.localPos = offset;
         data.mainSurface = surface == root;
-        g_pHyprRenderer->draw(renderContext(), data, state.damage);
+        Render::renderer()->draw(renderContext(), data, state.damage);
         ++data.surfaceCounter;
     }, nullptr);
     drawDecorations(false);
@@ -4218,7 +4217,7 @@ void StageController::Impl::drawFlights(Screen& screen, const PHLMONITOR& monito
 }
 
 void StageController::Impl::ensureBackground(Screen& screen, const PHLMONITOR& monitor) {
-    if (!g_pHyprRenderer || !g_pHyprOpenGL || !monitor)
+    if (!Render::renderer() || !Render::GL::gl() || !monitor)
         return;
     if (setting("stage_backdrop", 0) == 0) {
         screen.background.reset();
@@ -4233,13 +4232,13 @@ void StageController::Impl::ensureBackground(Screen& screen, const PHLMONITOR& m
     if (screen.background && screen.background->isAllocated() && screen.background->m_size == size &&
         Clock::now() - screen.backgroundRendered < std::chrono::seconds(2))
         return;
-    auto framebuffer = g_pHyprRenderer->createFB("hymission stage background");
+    auto framebuffer = Render::renderer()->createFB("hymission stage background");
     if (!framebuffer || !framebuffer->alloc(std::max(1, static_cast<int>(std::lround(size.x))), std::max(1, static_cast<int>(std::lround(size.y))))) {
         screen.backgroundError = "framebuffer alloc failed";
         return;
     }
     framebuffer->setImageDescription(monitor->workBufferImageDescription());
-    g_pHyprOpenGL->makeEGLCurrent();
+    Render::GL::gl()->makeEGLCurrent();
     const auto previousBlockFeedback = renderContext().m_blockSurfaceFeedback;
     renderContext().m_blockSurfaceFeedback = true;
     const auto failure = OverviewController::renderBackgroundIntoFramebuffer(monitor, framebuffer);
@@ -4285,7 +4284,7 @@ void StageController::Impl::refreshPreviews(bool refreshVisible) {
             if (!screen.flights.empty() || screen.paneTransition || (swipe && swipe->prepared && swipe->monitor == screen.monitor))
                 damage(screen);
             else
-                g_pHyprRenderer->damageBox(sidebar(screen));
+                Render::renderer()->damageBox(sidebar(screen));
         }
     }
 }
@@ -4345,7 +4344,7 @@ bool StageController::Impl::updatePreviews(Screen& screen, Card& card, const Vec
     card.previewsReady = false;
     const auto monitor = screen.monitor.lock();
     const auto workspace = card.workspace.lock();
-    if (!monitor || !workspace || !g_pHyprOpenGL || !renderWindow)
+    if (!monitor || !workspace || !Render::GL::gl() || !renderWindow)
         return false;
     const bool decorations = setting("stage_window_decorations", 0) != 0;
     std::vector<PHLWINDOW> windows;
@@ -4402,10 +4401,10 @@ StageController::Impl::~Impl() {
     listeners.clear();
     edgeEffect.reset();
     releaseHooks();
-    if (g_layoutManager) {
+    if (Layout::mgr()) {
         for (const auto& screen : screens) {
             if (const auto monitor = screen.monitor.lock()) {
-                g_layoutManager->invalidateMonitorGeometries(monitor);
+                Layout::mgr()->invalidateMonitorGeometries(monitor);
                 damage(screen);
             }
         }
@@ -4529,7 +4528,7 @@ void StageController::Impl::applyVisibility(double progress) {
     for (const auto& monitor:State::monitorState()->monitors()) {
         if (std::ranges::none_of(screens,[&](const auto& screen) { return screen.monitor==monitor; }))
             continue;
-        g_layoutManager->invalidateMonitorGeometries(monitor);
+        Layout::mgr()->invalidateMonitorGeometries(monitor);
         // Finger progress owns this motion; native animations must not lag.
         for (const auto& window:Desktop::windowState()->windows()) {
             if (window->m_monitor==monitor && window->mapped() && !window->isFloating() && !static_cast<bool>(window->m_state & Desktop::View::WINDOW_STATE_PINNED)) {
@@ -4537,7 +4536,7 @@ void StageController::Impl::applyVisibility(double progress) {
                 window->sizeAnimation()->warp();
             }
         }
-        if (g_pHyprRenderer) g_pHyprRenderer->damageMonitor(monitor);
+        if (Render::renderer()) Render::renderer()->damageMonitor(monitor);
     }
     request();
 }
@@ -4654,7 +4653,7 @@ void StageController::handleTilesChange() {
 }
 void StageController::renderInViewport(const PHLMONITOR& monitor, const stage::EdgeViewport& viewport, const Rect& clip, const std::function<void()>& render) {
     if (auto* self = Impl::instance)
-        self->captureWindowPasses(g_pHyprRenderer.get(), monitor, viewport, render, clip);
+        self->captureWindowPasses(Render::renderer().get(), monitor, viewport, render, clip);
     else
         render();
 }
@@ -4888,7 +4887,7 @@ std::optional<bool> StageController::beginWorkspaceSwipe(void* gesture, PHLMONIT
     if (!self || !original || !monitor || !self->ownsTransition(monitor->m_activeWorkspace, true))
         return std::nullopt;
     self->swipeBeginOriginal = reinterpret_cast<Impl::SwipeBeginFn>(original);
-    return Impl::swipeBeginThunk(static_cast<CUnifiedWorkspaceSwipeGesture*>(gesture), monitor);
+    return Impl::swipeBeginThunk(static_cast<Input::CUnifiedWorkspaceSwipeGesture*>(gesture), monitor);
 }
 
 bool StageController::updateWorkspaceSwipe(void* gesture, double delta) {
@@ -4919,7 +4918,7 @@ bool StageController::beginTrackpadWorkspaceSwipe() {
         return false;
 
     auto* self = Impl::instance;
-    auto* native = g_pUnifiedWorkspaceSwipe.get();
+    auto* native = Input::workspaceSwipe().get();
     if (!self || !native || (native->isGestureInProgress() && !self->swipe))
         return false;
     const auto monitor = Desktop::focusState()->monitor();
@@ -4988,7 +4987,7 @@ void StageController::Impl::beginCanvasActivation(const PHLWORKSPACE& workspace)
     if (sessionLocked())
         return;
 
-    if (!enabled || blocked() || !workspace || !g_pEventLoopManager)
+    if (!enabled || blocked() || !workspace || !EventLoop::mgr())
         return;
     const auto saved = std::ranges::find_if(canvasScrolls, [&](const auto& entry) { return entry.workspace == workspace; });
     if (saved == canvasScrolls.end())
@@ -5027,10 +5026,10 @@ void StageController::Impl::beginCanvasActivation(const PHLWORKSPACE& workspace)
 
 std::optional<PHLWORKSPACE> StageController::hoveredScrollWorkspace() {
     auto* self = Impl::instance;
-    if (!self || !self->enabled || self->blocked() || !g_pInputManager ||
+    if (!self || !self->enabled || self->blocked() || !Input::mgr() ||
         (self->inputSuppressed && self->inputSuppressed()))
         return std::nullopt;
-    const auto [screen, index] = self->hit(g_pInputManager->getMouseCoordsInternal());
+    const auto [screen, index] = self->hit(Input::mgr()->getMouseCoordsInternal());
     if (!screen)
         return std::nullopt;
     return index ? screen->cards[*index].workspace.lock() : PHLWORKSPACE{};

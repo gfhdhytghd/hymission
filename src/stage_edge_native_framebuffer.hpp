@@ -19,11 +19,11 @@ class EdgeFramebuffer final : public Render::GL::CGLFramebuffer {
   protected:
     bool internalAlloc(int w, int h, uint32_t format) override {
         if (!m_tex)
-            m_tex = g_pHyprRenderer->createTexture();
+            m_tex = Render::renderer()->createTexture();
         if (!m_stencilTex)
-            m_stencilTex = g_pHyprRenderer->createTexture();
+            m_stencilTex = Render::renderer()->createTexture();
         if (m_mirrorFormat && !m_mirrorTex)
-            m_mirrorTex = g_pHyprRenderer->createTexture();
+            m_mirrorTex = Render::renderer()->createTexture();
         m_tex->allocate({w, h}, format);
         m_stencilTex->allocate({w, h});
         if (m_mirrorTex)

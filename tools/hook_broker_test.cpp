@@ -76,13 +76,13 @@ int main() {
     aliases.push_back({"_ZN1A1fEi","mispaired",reinterpret_cast<void*>(&first)});
     assert(!h::findSymbol(aliases,"A::f(OldType)")); // distinct overloads remain ambiguous
     std::vector<Symbol> shifted{
-        {"_ZN29CUnifiedWorkspaceSwipeGesture6updateEd","unrelated preceding function",p},
-        {"_ZN1A1fEi","CUnifiedWorkspaceSwipeGesture::update(double)",reinterpret_cast<void*>(&first)},
-        {"_Zinvalid","CUnifiedWorkspaceSwipeGesture::update(double)",reinterpret_cast<void*>(&second)}};
-    assert(h::findSymbol(shifted,"CUnifiedWorkspaceSwipeGesture::update(double)",true)==p);
+        {"_ZN5Input29CUnifiedWorkspaceSwipeGesture6updateEd","unrelated preceding function",p},
+        {"_ZN1A1fEi","Input::CUnifiedWorkspaceSwipeGesture::update(double)",reinterpret_cast<void*>(&first)},
+        {"_Zinvalid","Input::CUnifiedWorkspaceSwipeGesture::update(double)",reinterpret_cast<void*>(&second)}};
+    assert(h::findSymbol(shifted,"Input::CUnifiedWorkspaceSwipeGesture::update(double)",true)==p);
     shifted.erase(shifted.begin());
-    assert(!h::findSymbol(shifted,"CUnifiedWorkspaceSwipeGesture::update(double)",true));
-    assert(!h::findSymbol(shifted,"CUnifiedWorkspaceSwipeGesture::update(double)"));
+    assert(!h::findSymbol(shifted,"Input::CUnifiedWorkspaceSwipeGesture::update(double)",true));
+    assert(!h::findSymbol(shifted,"Input::CUnifiedWorkspaceSwipeGesture::update(double)"));
     assert(h::canonicalSymbol("_Zinvalid").empty());
     assert(h::canonicalSymbol("plain_c_symbol")=="plain_c_symbol");
     h::AttemptCache optionalHook;

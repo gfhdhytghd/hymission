@@ -30,11 +30,11 @@
 #include <hyprland/src/layout/target/Target.hpp>
 #include <hyprland/src/layout/supplementary/DragController.hpp>
 #include <hyprland/src/layout/supplementary/WorkspaceAlgoMatcher.hpp>
-#include <hyprland/src/managers/SeatManager.hpp>
-#include <hyprland/src/managers/input/InputManager.hpp>
-#include <hyprland/src/managers/input/PointerConstraintController.hpp>
-#include <hyprland/src/managers/SessionLockManager.hpp>
-#include <hyprland/src/managers/eventLoop/EventLoopManager.hpp>
+#include <hyprland/src/seat/SeatManager.hpp>
+#include <hyprland/src/input/InputManager.hpp>
+#include <hyprland/src/input/PointerConstraintController.hpp>
+#include <hyprland/src/sessionLock/SessionLockManager.hpp>
+#include <hyprland/src/eventLoop/EventLoopManager.hpp>
 
 #include <hyprland/src/output/Monitor.hpp>
 #include <hyprland/src/pointer/PointerManager.hpp>
@@ -52,19 +52,19 @@
 #include <linux/input-event-codes.h>
 #define private public
 #include <hyprland/src/layout/space/Space.hpp>
-#include <hyprland/src/managers/input/UnifiedWorkspaceSwipeGesture.hpp>
+#include <hyprland/src/input/UnifiedWorkspaceSwipeGesture.hpp>
 #include <hyprland/src/layout/algorithm/tiled/scrolling/ScrollingAlgorithm.hpp>
 #undef private
 #include <hyprland/src/layout/algorithm/tiled/scrolling/ScrollTapeController.hpp>
 #include <hyprland/src/layout/algorithm/tiled/scrolling/ScrollingFullscreenHandler.hpp>
-#include <hyprland/src/managers/fullscreen/handler/FullscreenHandler.hpp>
+#include <hyprland/src/fullscreen/handler/FullscreenHandler.hpp>
 #include <hyprland/src/layout/algorithm/Algorithm.hpp>
 #include <hyprland/src/layout/algorithm/TiledAlgorithm.hpp>
 
 namespace hymission {
 namespace {
 TilesController* instance = nullptr;
-bool locked() { return g_pSessionLockManager && g_pSessionLockManager->isSessionLocked(); }
+bool locked() { return SessionLock::mgr() && SessionLock::mgr()->isSessionLocked(); }
 long integer(const char* name, long fallback) {
     const auto v = Config::mgr()->getConfigValue(std::string("plugin:hymission:") + name);
     return v.dataptr && v.type && *v.type == typeid(Config::INTEGER) ? **reinterpret_cast<Config::INTEGER* const*>(v.dataptr) : fallback;
@@ -117,7 +117,7 @@ struct TilesController::Impl {
         int direction = 0, initialDirection=0;
         uint64_t speedPoints=0;
         bool createdEmpty=false;
-        CUnifiedWorkspaceSwipeGesture* native = nullptr;
+        Input::CUnifiedWorkspaceSwipeGesture* native = nullptr;
     };
     std::optional<Swipe> swipe;
     struct Resize { PHLMONITORREF monitor; tiles::DividerDrag drag; double pointerX = 0; };
@@ -202,7 +202,7 @@ struct TilesController::Impl {
         const auto windows=Desktop::windowState()->windows();
         for (const auto& window:windows) {
             if (!window->mapped() || window->isHidden() || !window->isFloating() || pinned(window) || window->onSpecialWorkspace() || Fullscreen::controller()->isFullscreen(window)) continue;
-            const auto* drag=g_layoutManager->dragController().get();
+            const auto* drag=Layout::mgr()->dragController().get();
             const bool nativeDrag=drag && drag->target() && drag->target()->window()==window;
             if (nativeDrag && drag->draggingTiled()) continue;
             // Fullscreen exit/placement animations temporarily cross virtual
@@ -248,7 +248,7 @@ struct TilesController::Impl {
         for (const auto& item:pending) if (auto window=item.window.lock();window && window->mapped()) item.draw(event.context->get());
     }
     void request() {
-        if (stopping || deferred || !g_pEventLoopManager) return;
+        if (stopping || deferred || !EventLoop::mgr()) return;
         deferred = IdleTask::later([this] { deferred.reset(); reconcile(); });
     }
     void apply(Output& o, bool focusWindow = false, bool warp = false, bool internal = false);
@@ -302,8 +302,8 @@ struct TilesController::Impl {
             flushResize(); endResize(false); resizeReleasePending=false; info.cancelled=true; return true;
         }
         if (info.cancelled || locked() || event.state!=WL_POINTER_BUTTON_STATE_PRESSED || interaction!=Owner::None || (overview && overview()) ||
-            g_pInputManager->pointerConstraints().nativeActive() || g_pInputManager->pointerConstraints().blocksAbsoluteMotion()) return false;
-        const auto pos=g_pInputManager->getMouseCoordsInternal();
+            Input::mgr()->pointerConstraints().nativeActive() || Input::mgr()->pointerConstraints().blocksAbsoluteMotion()) return false;
+        const auto pos=Input::mgr()->getMouseCoordsInternal();
         auto mon=State::monitorState()->query().vec(pos).run();
         if (!active(mon) || mon->m_activeSpecialWorkspace || !mon->logicalBoxMinusReserved().containsPoint(pos)) return false;
         auto* o=output(mon);
@@ -315,7 +315,7 @@ struct TilesController::Impl {
             auto d=tiles::DividerDrag::begin(o->model,i,input.x);
             if (!d) return false;
             resize=Resize{mon,*d,input.x}; resizeReleasePending=true; interaction=Owner::Resize;
-            g_pSeatManager->setPointerFocus(nullptr,{});
+            Seat::mgr()->setPointerFocus(nullptr,{});
             info.cancelled=true; return true;
         }
         return false;
@@ -329,11 +329,11 @@ struct TilesController::Impl {
             data.box=box(transfer->drop.preview).translate(-mon->m_position).scale(mon->m_scale);
             const bool valid=transfer->drop.kind!=tiles::DropKind::Invalid;
             data.color=valid?CHyprColor(0.25,0.5,0.95,0.22):CHyprColor(0.9,0.2,0.15,0.2);
-            g_pHyprRenderer->addPassElement(ctx,makeUnique<CRectPassElement>(data));
+            Render::renderer()->addPassElement(ctx,makeUnique<CRectPassElement>(data));
             if (transfer->drop.divider) {
                 data.box=CBox{transfer->drop.divider-mon->m_position.x-1,transfer->drop.preview.y-mon->m_position.y,2.0,transfer->drop.preview.height}.scale(mon->m_scale);
                 data.color=CHyprColor(0.4,0.7,1.0,0.85);
-                g_pHyprRenderer->addPassElement(ctx,makeUnique<CRectPassElement>(data));
+                Render::renderer()->addPassElement(ctx,makeUnique<CRectPassElement>(data));
             }
         }
     }
@@ -518,7 +518,7 @@ struct TilesController::Impl {
         if (!v && overview && w && w->m_workspace) if (const auto id=instance->preferredTile(w->m_workspace,mon)) {
             for (const auto& candidate:instance->views(mon)) if (candidate.id==id) { v=candidate; v->workspace=w->m_workspace; break; }
         }
-        const auto* drag=g_layoutManager->dragController().get();
+        const auto* drag=Layout::mgr()->dragController().get();
         const bool nativeDrag=!overview && drag && drag->mode()==MBIND_MOVE && drag->target() && drag->target()->window()==w;
         const auto fullscreen=self->whole(mon);
         if (self->active(mon) && !overview && !ignore && !standalone && !ctx.m_renderingSnapshot && !StageController::renderingPreview()) {
@@ -725,7 +725,7 @@ struct TilesController::Impl {
         PHLWORKSPACE source,destination;
         PHLMONITOR monitor;
         tiles::Id tile=0;
-        const auto point=g_pInputManager->getMouseCoordsInternal();
+        const auto point=Input::mgr()->getMouseCoordsInternal();
         static auto threshold=CConfigValue<Config::INTEGER>("binds:drag_threshold");
         if (!locked() && !self->nativeDropCancelled && self->interaction==Owner::None &&
             !(self->overview && self->overview()) && drag->mode()==MBIND_MOVE &&
@@ -769,7 +769,7 @@ struct TilesController::Impl {
         }
         return ended;
     }
-    static void pointerInput(CInputManager* input,uint32_t time,bool refocus,bool mouse,std::optional<Vector2D> position,bool pointerOnly) {
+    static void pointerInput(Input::CInputManager* input,uint32_t time,bool refocus,bool mouse,std::optional<Vector2D> position,bool pointerOnly) {
         const auto previous=self->pointerWorkspace;
         self->pointerWorkspace.reset();
         Hyprutils::Utils::CScopeGuard reset{[&] { self->pointerWorkspace=previous; }};
@@ -782,7 +782,7 @@ struct TilesController::Impl {
                 static auto focusMonitor=CConfigValue<Config::INTEGER>("misc:mouse_move_focuses_monitor");
                 // Empty virtual outputs have no window focus event to publish
                 // their active workspace. Match native monitor hover routing.
-                const auto* drag=g_layoutManager->dragController().get();
+                const auto* drag=Layout::mgr()->dragController().get();
                 if (!pointerOnly && (*focusMonitor || refocus) && self->interaction==Owner::None &&
                     (!drag || !drag->target()) && o->model.state().focused!=o->model.state().tiles[*i].id &&
                     mon->logicalBoxMinusReserved().containsPoint(pos)) {
@@ -897,11 +897,11 @@ struct TilesController::Impl {
         }
         auto target = State::Workspace::resolver()->getWorkspaceTargetFromString(selector, mon);
         if (!target.valid()) return Config::Actions::actionError("invalid tile workspace selector");
-        auto ws = State::workspaceState()->find(target);
+        auto ws = State::Workspace::state()->find(target);
         static auto back = CConfigValue<Config::INTEGER>("binds:workspace_back_and_forth");
         if (ws == mon->m_activeWorkspace && *back) {
             if (const auto previous = self->previousOwned(*self->output(mon),self->output(mon)->model.state().focused)) target = workspaceTarget(*previous);
-            ws = State::workspaceState()->find(target);
+            ws = State::Workspace::state()->find(target);
         }
         if (!ws) ws = createWorkspace(target, mon);
         return self->route(std::move(ws), current);
@@ -916,7 +916,7 @@ struct TilesController::Impl {
     std::vector<WorkspaceKey> owned(Output& o, tiles::Id id) const {
         std::vector<WorkspaceKey> named, numbered;
         const auto mon=o.monitor.lock();
-        for (const auto& ws:State::workspaceState()->workspacesCopy())
+        for (const auto& ws:State::Workspace::state()->workspacesCopy())
             if (ws->m_monitor==mon && ws->type()!=Workspace::eWorkspaceType::SPECIAL &&
                 o.ownership.owner(o.model.state(),workspaceKey(ws))==id)
                 (ws->numberedID()?numbered:named).push_back(workspaceKey(ws));
@@ -933,7 +933,7 @@ struct TilesController::Impl {
         const auto id=o.model.state().focused;
         const auto candidates=owned(o,id);
         std::set<WorkspaceKey> unavailable;
-        for (const auto& ws:State::workspaceState()->workspacesCopy()) if (ws->numberedID() &&
+        for (const auto& ws:State::Workspace::state()->workspacesCopy()) if (ws->numberedID() &&
             (ws->m_monitor!=mon || ws->type()==Workspace::eWorkspaceType::SPECIAL ||
              o.ownership.owner(o.model.state(),workspaceKey(ws))!=id)) unavailable.insert(workspaceKey(ws));
         for (const auto& rule:Config::workspaceRuleMgr()->getAllWorkspaceRules()) {
@@ -1069,7 +1069,7 @@ struct TilesController::Impl {
         return ws && ws->m_monitor==mon && o.ownership.owner(o.model.state(),*key)==swipe->tile?ws:nullptr;
     }
 
-    static bool swipeBegin(CUnifiedWorkspaceSwipeGesture* gesture, PHLMONITOR mon) {
+    static bool swipeBegin(Input::CUnifiedWorkspaceSwipeGesture* gesture, PHLMONITOR mon) {
         if (!self->active(mon) || locked() || (self->overview && self->overview())) return reinterpret_cast<decltype(&swipeBegin)>(swipeBeginHook->m_original)(gesture,mon);
         const auto stageNative=reinterpret_cast<bool(*)(void*,PHLMONITOR)>(hooks::nativeOriginal(swipeBeginHook->group->native));
         if (const auto began=StageController::beginWorkspaceSwipe(gesture,mon,stageNative)) return *began;
@@ -1088,7 +1088,7 @@ struct TilesController::Impl {
         s.vertical=style=="slidevert" || style.starts_with("slidefadevert");
         return true;
     }
-    static void swipeUpdate(CUnifiedWorkspaceSwipeGesture* gesture, double delta) {
+    static void swipeUpdate(Input::CUnifiedWorkspaceSwipeGesture* gesture, double delta) {
         if (!self->swipe || self->swipe->native!=gesture) { reinterpret_cast<decltype(&swipeUpdate)>(swipeUpdateHook->m_original)(gesture,delta); return; }
         auto& s=*self->swipe;
         auto mon=s.monitor.lock(); auto* o=self->output(mon);
@@ -1129,7 +1129,7 @@ struct TilesController::Impl {
         s.sourcePreview=s.vertical?Vector2D{0.0,-direction*progress*travel}:Vector2D{-direction*progress*travel,0.0};
         s.source->m_renderOffset->setValueAndWarp(s.sourcePreview);
         if (s.target) { s.targetPreview=s.vertical?Vector2D{0.0,direction*(1-progress)*travel}:Vector2D{direction*(1-progress)*travel,0.0}; s.target->m_renderOffset->setValueAndWarp(s.targetPreview); }
-        g_pHyprRenderer->damageMonitor(mon);
+        Render::renderer()->damageMonitor(mon);
         static auto forever=CConfigValue<Config::INTEGER>("gestures:workspace_swipe_forever");
         if (*forever && progress>=1) {
             const auto tile=s.tile; const auto session=gesture->m_sessionID; const auto serial=gesture->m_sessionSerial; const bool created=s.createdEmpty;
@@ -1140,7 +1140,7 @@ struct TilesController::Impl {
             }
         }
     }
-    static void swipeEnd(CUnifiedWorkspaceSwipeGesture* gesture) {
+    static void swipeEnd(Input::CUnifiedWorkspaceSwipeGesture* gesture) {
         if (!self->swipe || self->swipe->native!=gesture) { reinterpret_cast<decltype(&swipeEnd)>(swipeEndHook->m_original)(gesture); return; }
         static auto distance=CConfigValue<Config::INTEGER>("gestures:workspace_swipe_distance");
         static auto ratio=CConfigValue<Config::FLOAT>("gestures:workspace_swipe_cancel_ratio");
@@ -1168,10 +1168,10 @@ struct TilesController::Impl {
         if (!commit) {
             std::erase_if(o->outgoing,[&](const auto& v) { return v.workspace==target; });
             o->outgoing.push_back({mon,target,session.tile,logicalAllocation,false});
-        } else g_pInputManager->unconstrainMouse();
-        g_pHyprRenderer->damageMonitor(mon);
+        } else Input::mgr()->unconstrainMouse();
+        Render::renderer()->damageMonitor(mon);
     }
-    static void swipeCancel(CUnifiedWorkspaceSwipeGesture* gesture) {
+    static void swipeCancel(Input::CUnifiedWorkspaceSwipeGesture* gesture) {
         if (self->swipe && self->swipe->native==gesture) self->cancelSwipe();
         else reinterpret_cast<decltype(&swipeCancel)>(swipeCancelHook->m_original)(gesture);
     }
@@ -1216,7 +1216,7 @@ void TilesController::Impl::cancelSwipe() {
         session.source->m_renderOffset->setValue(session.sourceOffset);
         *session.source->m_renderOffset=session.sourceGoal;
     }
-    if (auto mon=session.monitor.lock()) g_pHyprRenderer->damageMonitor(mon);
+    if (auto mon=session.monitor.lock()) Render::renderer()->damageMonitor(mon);
 }
 bool TilesController::Impl::ensure() {
     if (!integer("tiles_enabled", 0)) return false;
@@ -1256,7 +1256,7 @@ void TilesController::Impl::apply(Output& o, bool focusWindow, bool warp, bool i
     const auto old = mon->m_activeWorkspace;
     auto held = std::move(o.held);
     auto previous=std::move(o.bindings);
-    auto constraintGuard=g_pInputManager->pointerConstraints().suspend();
+    auto constraintGuard=Input::mgr()->pointerConstraints().suspend();
     for (const auto& t : o.model.state().tiles) if (auto ws = workspaceForKey(t.workspace)) {
         o.ownership.claim(t.workspace,t.id);
         o.bindings[t.id]=ws;
@@ -1273,7 +1273,7 @@ void TilesController::Impl::apply(Output& o, bool focusWindow, bool warp, bool i
             if (ws->numberedID() && exiting->numberedID()) {
                 static auto wrap=CConfigValue<Config::INTEGER>("animations:workspace_wraparound");
                 auto low=workspaceKey(ws),high=low;
-                for (const auto& candidate:State::workspaceState()->workspacesCopy()) if (candidate->numberedID()) {
+                for (const auto& candidate:State::Workspace::state()->workspacesCopy()) if (candidate->numberedID()) {
                     low=std::min(low,workspaceKey(candidate)); high=std::max(high,workspaceKey(candidate));
                 }
                 const bool wraps=*wrap && std::min(workspaceKey(ws),workspaceKey(exiting))==low && std::max(workspaceKey(ws),workspaceKey(exiting))==high;
@@ -1283,7 +1283,7 @@ void TilesController::Impl::apply(Output& o, bool focusWindow, bool warp, bool i
             const auto allocation=StageController::tilePresentation(mon,logicalAllocation).value_or(logicalAllocation);
             std::erase_if(o.outgoing,[&](const auto& v) { return v.workspace==exiting; });
             o.outgoing.push_back({mon,exiting,t.id,logicalAllocation,false});
-            if (!internal) g_pInputManager->releaseAllMouseButtons();
+            if (!internal) Input::mgr()->releaseAllMouseButtons();
             for (const auto& [w,type]:{std::pair{exiting,Animation::Workspace::ANIMATION_TYPE_OUT},std::pair{ws,Animation::Workspace::ANIMATION_TYPE_IN}}) {
                 static auto animations=CConfigValue<Config::INTEGER>("animations:enabled");
                 const bool instant=!*animations;
@@ -1307,7 +1307,7 @@ void TilesController::Impl::apply(Output& o, bool focusWindow, bool warp, bool i
     }
     for (const auto& ws : held) if (!o.model.presented(workspaceKey(ws)) && ws->m_monitor == mon) { ws->setVisible(false); ws->m_forceRendering = false; }
     if (old && !o.model.presented(workspaceKey(old)) && old->m_monitor == mon) old->setVisible(false);
-    g_layoutManager->invalidateMonitorGeometries(mon);
+    Layout::mgr()->invalidateMonitorGeometries(mon);
     Desktop::globalWindowController()->updateSuspendedStates();
     if (focusWindow && !mon->m_activeSpecialWorkspace) {
         Desktop::focusState()->rawMonitorFocus(mon);
@@ -1318,7 +1318,7 @@ void TilesController::Impl::apply(Output& o, bool focusWindow, bool warp, bool i
         const auto b=StageController::tilePresentation(mon,allocation).value_or(allocation);
         Pointer::pointerController()->warpTo(b.pos() + b.size() / 2);
     }
-    g_pHyprRenderer->damageMonitor(mon);
+    Render::renderer()->damageMonitor(mon);
     notify(o, old);
     if (transfer && ((transfer->sourceMonitor==mon && transfer->sourceGeneration!=o.model.state().generation) ||
         (transfer->targetMonitor==mon && transfer->targetGeneration!=o.model.state().generation))) instance->finishTransfer(false);
@@ -1339,7 +1339,7 @@ void TilesController::Impl::collapse() {
     pointerWorkspace.reset();
     for (const auto& mon : State::monitorState()->monitors()) if (mon->m_activeWorkspace)
         Animation::Workspace::setFullscreenFadeAnimation(mon->m_activeWorkspace,Fullscreen::controller()->hasFullscreen(mon->m_activeWorkspace)?Animation::Workspace::ANIMATION_TYPE_IN:Animation::Workspace::ANIMATION_TYPE_OUT);
-    for (const auto& mon : State::monitorState()->monitors()) { g_layoutManager->invalidateMonitorGeometries(mon); g_pHyprRenderer->damageMonitor(mon); }
+    for (const auto& mon : State::monitorState()->monitors()) { Layout::mgr()->invalidateMonitorGeometries(mon); Render::renderer()->damageMonitor(mon); }
     Desktop::globalWindowController()->updateSuspendedStates();
 }
 void TilesController::Impl::reconcile() {
@@ -1442,7 +1442,7 @@ void TilesController::initialize() {
         } }));
     m->listeners.emplace_back(e.input.mouse.move.listen([this](const Vector2D& pos, Event::SCallbackInfo& info) { m->pointer(pos,info); }));
     m->listeners.emplace_back(e.input.keyboard.key.listen([this](const IKeyboard::SKeyEvent& event, Event::SCallbackInfo& info) {
-        const auto* drag=g_layoutManager->dragController().get();
+        const auto* drag=Layout::mgr()->dragController().get();
         if (m->ready && event.keycode==KEY_ESC && event.state==WL_KEYBOARD_KEY_STATE_PRESSED && drag && drag->target())
             m->nativeDropCancelled=true;
         if (m->resize && event.keycode==KEY_ESC && event.state==WL_KEYBOARD_KEY_STATE_PRESSED) { m->endResize(true); info.cancelled=true; }
@@ -1450,12 +1450,12 @@ void TilesController::initialize() {
     m->listeners.emplace_back(e.input.mouse.button.listen([this](const IPointer::SButtonEvent& event, Event::SCallbackInfo& info) {
         if (m->dividerButton(event,info) || info.cancelled) return;
         if (locked() || event.state != WL_POINTER_BUTTON_STATE_PRESSED || m->interaction != Owner::None || (m->overview && m->overview())) return;
-        const auto pos = g_pInputManager->getMouseCoordsInternal();
+        const auto pos = Input::mgr()->getMouseCoordsInternal();
         auto mon = State::monitorState()->query().vec(pos).run();
         if (m->active(mon) && !mon->m_activeSpecialWorkspace) { const auto i = m->at(*m->output(mon),pos); if (i) focus(mon, m->output(mon)->model.state().tiles[*i].id); }
     }));
-    if (g_pSessionLockManager) m->listeners.emplace_back(g_pSessionLockManager->m_events.lock.listen([this] { m->endResize(true); m->cancelSwipe(); finishTransfer(false); }));
-    if (g_pSessionLockManager) m->listeners.emplace_back(g_pSessionLockManager->m_events.unlock.listen([this] { m->request(); }));
+    if (SessionLock::mgr()) m->listeners.emplace_back(SessionLock::mgr()->m_events.lock.listen([this] { m->endResize(true); m->cancelSwipe(); finishTransfer(false); }));
+    if (SessionLock::mgr()) m->listeners.emplace_back(SessionLock::mgr()->m_events.unlock.listen([this] { m->request(); }));
     m->request();
 }
 std::vector<TilesController::View> TilesController::views(const PHLMONITOR& mon) const {
@@ -1625,16 +1625,16 @@ bool TilesController::updateTransfer(const Vector2D& point,const PHLMONITOR& col
             }
         }
     }
-    if (previous) g_pHyprRenderer->damageMonitor(previous);
-    if (mon) g_pHyprRenderer->damageMonitor(mon);
+    if (previous) Render::renderer()->damageMonitor(previous);
+    if (mon) Render::renderer()->damageMonitor(mon);
     return true;
 }
 bool TilesController::finishTransfer(bool commit) {
     if (!m->transfer) return false;
     auto t=std::move(*m->transfer); m->transfer.reset();
     release(Owner::StageDrag);
-    if (auto mon=t.sourceMonitor.lock()) g_pHyprRenderer->damageMonitor(mon);
-    if (auto mon=t.targetMonitor.lock()) g_pHyprRenderer->damageMonitor(mon);
+    if (auto mon=t.sourceMonitor.lock()) Render::renderer()->damageMonitor(mon);
+    if (auto mon=t.targetMonitor.lock()) Render::renderer()->damageMonitor(mon);
     if (!commit || !t.dragging || t.drop.kind==tiles::DropKind::Cancel || t.drop.kind==tiles::DropKind::Invalid || locked()) return false;
     auto* source=m->output(t.sourceMonitor.lock()); auto* target=m->output(t.targetMonitor.lock());
     if (!source || !target || source->model.state().generation!=t.sourceGeneration || target->model.state().generation!=t.targetGeneration || !target->model.index(t.drop.target)) return false;
@@ -1687,7 +1687,7 @@ SDispatchResult TilesController::dispatch(const std::string& action, const std::
         if (fields.contains("workspace")) {
             const auto target = State::Workspace::resolver()->getWorkspaceTargetFromString(fields["workspace"], mon);
             if (!target.valid() || target.type == Workspace::eWorkspaceType::SPECIAL) return {.success=false,.error="expected normal workspace"};
-            ws = State::workspaceState()->find(target);
+            ws = State::Workspace::state()->find(target);
             if (!ws) ws = createWorkspace(target, mon, true);
         } else ws = m->fresh(mon);
         if (!ws || ws->m_monitor != mon || ws->visible()) return {.success=false,.error="tile_add requires an unpresented workspace on this monitor"};

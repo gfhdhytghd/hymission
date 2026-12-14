@@ -16,7 +16,6 @@
 namespace hymission {
 
 namespace {
-using Render::GL::g_pHyprOpenGL;
 
 // Guard raw GL work separately from native drawing: native draws also update
 // Hyprland's GL state caches. Restore capabilities/scissor through those APIs.
@@ -50,12 +49,12 @@ struct GLState {
         glActiveTexture(activeTexture);
         glBindFramebuffer(GL_READ_FRAMEBUFFER, readFB);
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, drawFB);
-        g_pHyprOpenGL->setViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
-        g_pHyprOpenGL->blend(blend);
-        g_pHyprOpenGL->setCapStatus(GL_STENCIL_TEST, stencil);
-        g_pHyprOpenGL->scissor(renderContext(), CBox{scissor[0], scissor[1], scissor[2], scissor[3]}, false);
+        Render::GL::gl()->setViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
+        Render::GL::gl()->blend(blend);
+        Render::GL::gl()->setCapStatus(GL_STENCIL_TEST, stencil);
+        Render::GL::gl()->scissor(renderContext(), CBox{scissor[0], scissor[1], scissor[2], scissor[3]}, false);
         if (!scissoring)
-            g_pHyprOpenGL->disableScissor();
+            Render::GL::gl()->disableScissor();
     }
 };
 
@@ -78,8 +77,8 @@ GLuint compile(GLenum type, const char* source, std::string& error) {
 StageEdgeEffect::~StageEdgeEffect() { reset(); }
 
 void StageEdgeEffect::reset() {
-    if (g_pHyprOpenGL)
-        g_pHyprOpenGL->makeEGLCurrent();
+    if (Render::GL::gl())
+        Render::GL::gl()->makeEGLCurrent();
     m_backdrop.reset();
     m_buffers.clear();
     if (m_program)
@@ -92,8 +91,8 @@ void StageEdgeEffect::reset() {
 }
 
 bool StageEdgeEffect::ensureShader() {
-    if (!g_pHyprOpenGL || eglGetCurrentContext() == EGL_NO_CONTEXT ||
-        eglGetCurrentContext() != g_pHyprOpenGL->m_eglContext)
+    if (!Render::GL::gl() || eglGetCurrentContext() == EGL_NO_CONTEXT ||
+        eglGetCurrentContext() != Render::GL::gl()->m_eglContext)
         return false;
     if (m_program)
         return true;
@@ -141,8 +140,8 @@ bool StageEdgeEffect::ensureShader() {
 }
 
 SP<Render::IFramebuffer> StageEdgeEffect::bufferFor(const PHLMONITOR& monitor, const SP<Render::IFramebuffer>& destination, bool horizontal) {
-    if (!monitor || !destination || !g_pHyprOpenGL || eglGetCurrentContext() == EGL_NO_CONTEXT ||
-        eglGetCurrentContext() != g_pHyprOpenGL->m_eglContext)
+    if (!monitor || !destination || !Render::GL::gl() || eglGetCurrentContext() == EGL_NO_CONTEXT ||
+        eglGetCurrentContext() != Render::GL::gl()->m_eglContext)
         return nullptr;
     const auto destinationMirror = destination->getMirrorTexture();
     const auto format = stage::edgeAlphaFormat(destination->m_drmFormat);
@@ -248,7 +247,7 @@ bool StageEdgeEffect::draw(const PHLMONITOR& monitor, const stage::EdgeViewport&
     {
         GLState restoreGL;
         fb->bind();
-        g_pHyprOpenGL->scissor(renderContext(), sample, true);
+        Render::GL::gl()->scissor(renderContext(), sample, true);
         const GLfloat transparent[4] = {0, 0, 0, 0};
         glClearBufferfv(GL_COLOR, 0, transparent);
         if (fb->getMirrorTexture())
@@ -259,10 +258,10 @@ bool StageEdgeEffect::draw(const PHLMONITOR& monitor, const stage::EdgeViewport&
         // the transparent scratch layer. Native UV/feedback/blur stay intact.
         const auto previousBackdrop = m_backdrop;
         m_backdrop = destination;
-        g_pHyprRenderer->bindFB(renderContext(), fb);
+        Render::renderer()->bindFB(renderContext(), fb);
         Hyprutils::Utils::CScopeGuard restoreFB{[&] {
             m_backdrop = previousBackdrop;
-            g_pHyprRenderer->bindFB(renderContext(), destination);
+            Render::renderer()->bindFB(renderContext(), destination);
         }};
         state.damage = CRegion{sample};
         state.clipBox = sample;
@@ -308,13 +307,13 @@ bool StageEdgeEffect::draw(const PHLMONITOR& monitor, const stage::EdgeViewport&
     glUniform1f(uniform.maxRadius, maxRadius);
     // First pass fills the padded sample rectangle without opacity. The
     // second samples only that fresh rectangle and composites over the output.
-    g_pHyprRenderer->bindFB(renderContext(), horizontal);
-    g_pHyprOpenGL->blend(false);
-    g_pHyprOpenGL->setCapStatus(GL_STENCIL_TEST, false);
+    Render::renderer()->bindFB(renderContext(), horizontal);
+    Render::GL::gl()->blend(false);
+    Render::GL::gl()->setCapStatus(GL_STENCIL_TEST, false);
     glUniform1i(uniform.pass, 0);
-    g_pHyprOpenGL->scissor(renderContext(), sample, true);
+    Render::GL::gl()->scissor(renderContext(), sample, true);
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-    g_pHyprRenderer->bindFB(renderContext(), destination);
+    Render::renderer()->bindFB(renderContext(), destination);
     glActiveTexture(GL_TEXTURE0);
     horizontal->getTexture()->bind();
     if (mirror) {
@@ -322,9 +321,9 @@ bool StageEdgeEffect::draw(const PHLMONITOR& monitor, const stage::EdgeViewport&
         horizontal->getMirrorTexture()->bind();
     }
     glUniform1i(uniform.pass, 1);
-    g_pHyprOpenGL->blend(true);
+    Render::GL::gl()->blend(true);
     outputDamage.forEachRect([&](const auto& rect) {
-        g_pHyprOpenGL->scissor(renderContext(), &rect, true);
+        Render::GL::gl()->scissor(renderContext(), &rect, true);
         glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
     });
     return true;

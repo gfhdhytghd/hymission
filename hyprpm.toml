@@ -1,4 +1,4 @@
-# Official Hyprland main compatibility baseline: 6cea1c9000165431b756d7c904676863ef6ca60f
+# Official Hyprland main compatibility baseline: eccffbcc7508c351340039a99eb9350608ef154b
 [repository]
 name = "hymission"
 authors = ["wilf"]
