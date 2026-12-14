@@ -7,7 +7,7 @@ namespace hymission {
 inline thread_local Render::CRenderContext* currentRenderContext = nullptr;
 
 inline Render::CRenderContext& renderContext() {
-    return currentRenderContext ? *currentRenderContext : g_pHyprRenderer->context();
+    return currentRenderContext ? *currentRenderContext : Render::renderer()->context();
 }
 
 // GLES2 contexts (the fork's legacy renderer) have no GLES3 shaders, vertex

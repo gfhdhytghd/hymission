@@ -822,7 +822,7 @@ struct StageController::Impl {
     }
     static void addPassThunk(Render::CRenderContext& ctx, UP<IPassElement>&& element) {
         RenderContextScope contextScope{ctx};
-        auto* renderer = g_pHyprRenderer.get();
+        auto* renderer = Render::renderer().get();
         auto* self = instance;
         if (sampledDecorationGradient)
             return;
@@ -1069,7 +1069,7 @@ void StageController::Impl::clearSwipe() {
     swipe.reset();
     if (auto* tiles=TilesController::get()) tiles->release(TilesController::Owner::Swipe);
     if (monitor)
-        g_pHyprRenderer->damageMonitor(monitor);
+        Render::renderer()->damageMonitor(monitor);
 }
 
 void StageController::Impl::prepareSwipe(const PHLWORKSPACE& target) {
@@ -1205,7 +1205,7 @@ void StageController::Impl::updateSwipe(double delta) {
     }
     if (std::abs(native->m_delta) < 0.001) {
         swipe->progress = 0;
-        g_pHyprRenderer->damageMonitor(monitor);
+        Render::renderer()->damageMonitor(monitor);
         return;
     }
     const bool left = native->m_delta < 0;
@@ -1228,7 +1228,7 @@ void StageController::Impl::updateSwipe(double delta) {
         if (!swipe->prepared || swipe->target != target || swipe->visual.active != id)
             prepareSwipe(target);
         swipe->progress = std::clamp(std::abs(native->m_delta) / distance, 0.0, 1.0);
-        g_pHyprRenderer->damageMonitor(monitor);
+        Render::renderer()->damageMonitor(monitor);
     } else {
         swipe->target.reset();
         swipe->prepared = false;
@@ -1349,8 +1349,8 @@ void StageController::Impl::endSwipe() {
 }
 
 void StageController::Impl::damage(const Screen& screen) {
-    if (const auto monitor = screen.monitor.lock(); monitor && g_pHyprRenderer)
-        g_pHyprRenderer->damageMonitor(monitor);
+    if (const auto monitor = screen.monitor.lock(); monitor && Render::renderer())
+        Render::renderer()->damageMonitor(monitor);
 }
 
 bool StageController::Impl::installHooks() {
@@ -1796,7 +1796,7 @@ void StageController::Impl::sync() {
 
     if (syncing || shuttingDown)
         return;
-    if (g_pHyprRenderer && renderContext().m_data.pMonitor) {
+    if (Render::renderer() && renderContext().m_data.pMonitor) {
         request(false);
         return;
     }
@@ -2165,7 +2165,7 @@ void StageController::Impl::motion() {
                 if (p >= 1)
                     clearSwipe();
             }
-            g_pHyprRenderer->damageMonitor(monitor);
+            Render::renderer()->damageMonitor(monitor);
             again = swipe.has_value();
         }
     }
@@ -2317,7 +2317,7 @@ void StageController::Impl::pointer() {
         if (!tiles || !tiles->updateTransfer(hoveredScreen?tileDragOrigin.middle():point)) {
             tileDragPending=false; tileDragWorkspace.reset(); tileDragClicked.reset();
         } else {
-            if (auto mon=tileDragMonitor.lock()) g_pHyprRenderer->damageMonitor(mon);
+            if (auto mon=tileDragMonitor.lock()) Render::renderer()->damageMonitor(mon);
             armMotion();
         }
         return;
@@ -2387,9 +2387,9 @@ void StageController::Impl::clearDragHover() {
     if (!dragHover)
         return;
     if (const auto monitor = dragHover->monitor.lock())
-        g_pHyprRenderer->damageMonitor(monitor);
+        Render::renderer()->damageMonitor(monitor);
     if (const auto window = dragHover->window.lock(); window && window->m_monitor)
-        g_pHyprRenderer->damageMonitor(window->m_monitor.lock());
+        Render::renderer()->damageMonitor(window->m_monitor.lock());
     dragHover.reset();
 }
 
@@ -2453,7 +2453,7 @@ void StageController::Impl::updateDragHover() {
                 dragHover->edgeTransfer = !tiled;
             }
             if (const auto oldMonitor = dragHover->monitor.lock())
-                g_pHyprRenderer->damageMonitor(oldMonitor);
+                Render::renderer()->damageMonitor(oldMonitor);
             dragHover->monitor = window->m_monitor;
             dragHover->toViewport = desktopViewport(*nativeScreen);
             dragHover->to = setting("stage_window_decorations", 0) ? window->getFullWindowBoundingBox() :
@@ -2502,9 +2502,9 @@ void StageController::Impl::updateDragHover() {
     } else
         dragHover->to = target;
     dragHover->toViewport = onDesktop ? desktopViewport(*screen) : cardViewport(*screen,card);
-    g_pHyprRenderer->damageMonitor(monitor);
+    Render::renderer()->damageMonitor(monitor);
     if (window->m_monitor != monitor)
-        g_pHyprRenderer->damageMonitor(window->m_monitor.lock());
+        Render::renderer()->damageMonitor(window->m_monitor.lock());
     armMotion();
 }
 
@@ -4025,7 +4025,7 @@ void StageController::Impl::drawWindowPasses(StageWindowPassElement::Elements& e
             // partially repainted window itself at disjoint damage boundaries.
             if (optimize && edgeEffect.backdrop())
                 *optimize = true;
-            g_pHyprRenderer->draw(renderContext(), element, damage);
+            Render::renderer()->draw(renderContext(), element, damage);
         }
     });
     if (auto* tiles=TilesController::get(); tiles && tiles->enabled(monitor)) {
@@ -4143,7 +4143,7 @@ void StageController::Impl::drawPreview(const PHLWINDOW& window, const PHLMONITO
         data.texture = surface->m_current.texture;
         data.localPos = offset;
         data.mainSurface = surface == root;
-        g_pHyprRenderer->draw(renderContext(), data, state.damage);
+        Render::renderer()->draw(renderContext(), data, state.damage);
         ++data.surfaceCounter;
     }, nullptr);
     drawDecorations(false);
@@ -4194,7 +4194,7 @@ void StageController::Impl::drawFlights(Screen& screen, const PHLMONITOR& monito
 }
 
 void StageController::Impl::ensureBackground(Screen& screen, const PHLMONITOR& monitor) {
-    if (!g_pHyprRenderer || !g_pHyprOpenGL || !monitor)
+    if (!Render::renderer() || !g_pHyprOpenGL || !monitor)
         return;
     if (setting("stage_backdrop", 0) == 0) {
         screen.background.reset();
@@ -4209,7 +4209,7 @@ void StageController::Impl::ensureBackground(Screen& screen, const PHLMONITOR& m
     if (screen.background && screen.background->isAllocated() && screen.background->m_size == size &&
         Clock::now() - screen.backgroundRendered < std::chrono::seconds(2))
         return;
-    auto framebuffer = g_pHyprRenderer->createFB("hymission stage background");
+    auto framebuffer = Render::renderer()->createFB("hymission stage background");
     if (!framebuffer || !framebuffer->alloc(std::max(1, static_cast<int>(std::lround(size.x))), std::max(1, static_cast<int>(std::lround(size.y))))) {
         screen.backgroundError = "framebuffer alloc failed";
         return;
@@ -4261,7 +4261,7 @@ void StageController::Impl::refreshPreviews(bool refreshVisible) {
             if (!screen.flights.empty() || screen.paneTransition || (swipe && swipe->prepared && swipe->monitor == screen.monitor))
                 damage(screen);
             else
-                g_pHyprRenderer->damageBox(sidebar(screen));
+                Render::renderer()->damageBox(sidebar(screen));
         }
     }
 }
@@ -4513,7 +4513,7 @@ void StageController::Impl::applyVisibility(double progress) {
                 window->sizeAnimation()->warp();
             }
         }
-        if (g_pHyprRenderer) g_pHyprRenderer->damageMonitor(monitor);
+        if (Render::renderer()) Render::renderer()->damageMonitor(monitor);
     }
     request();
 }
@@ -4630,7 +4630,7 @@ void StageController::handleTilesChange() {
 }
 void StageController::renderInViewport(const PHLMONITOR& monitor, const stage::EdgeViewport& viewport, const Rect& clip, const std::function<void()>& render) {
     if (auto* self = Impl::instance)
-        self->captureWindowPasses(g_pHyprRenderer.get(), monitor, viewport, render, clip);
+        self->captureWindowPasses(Render::renderer().get(), monitor, viewport, render, clip);
     else
         render();
 }

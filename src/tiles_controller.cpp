@@ -329,11 +329,11 @@ struct TilesController::Impl {
             data.box=box(transfer->drop.preview).translate(-mon->m_position).scale(mon->m_scale);
             const bool valid=transfer->drop.kind!=tiles::DropKind::Invalid;
             data.color=valid?CHyprColor(0.25,0.5,0.95,0.22):CHyprColor(0.9,0.2,0.15,0.2);
-            g_pHyprRenderer->addPassElement(ctx,makeUnique<CRectPassElement>(data));
+            Render::renderer()->addPassElement(ctx,makeUnique<CRectPassElement>(data));
             if (transfer->drop.divider) {
                 data.box=CBox{transfer->drop.divider-mon->m_position.x-1,transfer->drop.preview.y-mon->m_position.y,2.0,transfer->drop.preview.height}.scale(mon->m_scale);
                 data.color=CHyprColor(0.4,0.7,1.0,0.85);
-                g_pHyprRenderer->addPassElement(ctx,makeUnique<CRectPassElement>(data));
+                Render::renderer()->addPassElement(ctx,makeUnique<CRectPassElement>(data));
             }
         }
     }
@@ -1109,7 +1109,7 @@ struct TilesController::Impl {
         s.sourcePreview=s.vertical?Vector2D{0.0,-direction*progress*travel}:Vector2D{-direction*progress*travel,0.0};
         s.source->m_renderOffset->setValueAndWarp(s.sourcePreview);
         if (s.target) { s.targetPreview=s.vertical?Vector2D{0.0,direction*(1-progress)*travel}:Vector2D{direction*(1-progress)*travel,0.0}; s.target->m_renderOffset->setValueAndWarp(s.targetPreview); }
-        g_pHyprRenderer->damageMonitor(mon);
+        Render::renderer()->damageMonitor(mon);
         static auto forever=CConfigValue<Config::INTEGER>("gestures:workspace_swipe_forever");
         if (*forever && progress>=1) {
             const auto tile=s.tile; const auto session=gesture->m_sessionID; const auto serial=gesture->m_sessionSerial; const bool created=s.createdEmpty;
@@ -1149,7 +1149,7 @@ struct TilesController::Impl {
             std::erase_if(o->outgoing,[&](const auto& v) { return v.workspace==target; });
             o->outgoing.push_back({mon,target,session.tile,logicalAllocation,false});
         } else g_pInputManager->unconstrainMouse();
-        g_pHyprRenderer->damageMonitor(mon);
+        Render::renderer()->damageMonitor(mon);
     }
     static void swipeCancel(CUnifiedWorkspaceSwipeGesture* gesture) {
         if (self->swipe && self->swipe->native==gesture) self->cancelSwipe();
@@ -1196,7 +1196,7 @@ void TilesController::Impl::cancelSwipe() {
         session.source->m_renderOffset->setValue(session.sourceOffset);
         *session.source->m_renderOffset=session.sourceGoal;
     }
-    if (auto mon=session.monitor.lock()) g_pHyprRenderer->damageMonitor(mon);
+    if (auto mon=session.monitor.lock()) Render::renderer()->damageMonitor(mon);
 }
 bool TilesController::Impl::ensure() {
     if (!integer("tiles_enabled", 0)) return false;
@@ -1298,7 +1298,7 @@ void TilesController::Impl::apply(Output& o, bool focusWindow, bool warp, bool i
         const auto b=StageController::tilePresentation(mon,allocation).value_or(allocation);
         Pointer::pointerController()->warpTo(b.pos() + b.size() / 2);
     }
-    g_pHyprRenderer->damageMonitor(mon);
+    Render::renderer()->damageMonitor(mon);
     notify(o, old);
     if (transfer && ((transfer->sourceMonitor==mon && transfer->sourceGeneration!=o.model.state().generation) ||
         (transfer->targetMonitor==mon && transfer->targetGeneration!=o.model.state().generation))) instance->finishTransfer(false);
@@ -1319,7 +1319,7 @@ void TilesController::Impl::collapse() {
     pointerWorkspace.reset();
     for (const auto& mon : State::monitorState()->monitors()) if (mon->m_activeWorkspace)
         Animation::Workspace::setFullscreenFadeAnimation(mon->m_activeWorkspace,Fullscreen::controller()->hasFullscreen(mon->m_activeWorkspace)?Animation::Workspace::ANIMATION_TYPE_IN:Animation::Workspace::ANIMATION_TYPE_OUT);
-    for (const auto& mon : State::monitorState()->monitors()) { g_layoutManager->invalidateMonitorGeometries(mon); g_pHyprRenderer->damageMonitor(mon); }
+    for (const auto& mon : State::monitorState()->monitors()) { g_layoutManager->invalidateMonitorGeometries(mon); Render::renderer()->damageMonitor(mon); }
     Desktop::globalWindowController()->updateSuspendedStates();
 }
 void TilesController::Impl::reconcile() {
@@ -1605,16 +1605,16 @@ bool TilesController::updateTransfer(const Vector2D& point,const PHLMONITOR& col
             }
         }
     }
-    if (previous) g_pHyprRenderer->damageMonitor(previous);
-    if (mon) g_pHyprRenderer->damageMonitor(mon);
+    if (previous) Render::renderer()->damageMonitor(previous);
+    if (mon) Render::renderer()->damageMonitor(mon);
     return true;
 }
 bool TilesController::finishTransfer(bool commit) {
     if (!m->transfer) return false;
     auto t=std::move(*m->transfer); m->transfer.reset();
     release(Owner::StageDrag);
-    if (auto mon=t.sourceMonitor.lock()) g_pHyprRenderer->damageMonitor(mon);
-    if (auto mon=t.targetMonitor.lock()) g_pHyprRenderer->damageMonitor(mon);
+    if (auto mon=t.sourceMonitor.lock()) Render::renderer()->damageMonitor(mon);
+    if (auto mon=t.targetMonitor.lock()) Render::renderer()->damageMonitor(mon);
     if (!commit || !t.dragging || t.drop.kind==tiles::DropKind::Cancel || t.drop.kind==tiles::DropKind::Invalid || locked()) return false;
     auto* source=m->output(t.sourceMonitor.lock()); auto* target=m->output(t.targetMonitor.lock());
     if (!source || !target || source->model.state().generation!=t.sourceGeneration || target->model.state().generation!=t.targetGeneration || !target->model.index(t.drop.target)) return false;

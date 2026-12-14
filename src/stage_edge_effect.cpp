@@ -259,10 +259,10 @@ bool StageEdgeEffect::draw(const PHLMONITOR& monitor, const stage::EdgeViewport&
         // the transparent scratch layer. Native UV/feedback/blur stay intact.
         const auto previousBackdrop = m_backdrop;
         m_backdrop = destination;
-        g_pHyprRenderer->bindFB(renderContext(), fb);
+        Render::renderer()->bindFB(renderContext(), fb);
         Hyprutils::Utils::CScopeGuard restoreFB{[&] {
             m_backdrop = previousBackdrop;
-            g_pHyprRenderer->bindFB(renderContext(), destination);
+            Render::renderer()->bindFB(renderContext(), destination);
         }};
         state.damage = CRegion{sample};
         state.clipBox = sample;
@@ -308,13 +308,13 @@ bool StageEdgeEffect::draw(const PHLMONITOR& monitor, const stage::EdgeViewport&
     glUniform1f(uniform.maxRadius, maxRadius);
     // First pass fills the padded sample rectangle without opacity. The
     // second samples only that fresh rectangle and composites over the output.
-    g_pHyprRenderer->bindFB(renderContext(), horizontal);
+    Render::renderer()->bindFB(renderContext(), horizontal);
     g_pHyprOpenGL->blend(false);
     g_pHyprOpenGL->setCapStatus(GL_STENCIL_TEST, false);
     glUniform1i(uniform.pass, 0);
     g_pHyprOpenGL->scissor(renderContext(), sample, true);
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-    g_pHyprRenderer->bindFB(renderContext(), destination);
+    Render::renderer()->bindFB(renderContext(), destination);
     glActiveTexture(GL_TEXTURE0);
     horizontal->getTexture()->bind();
     if (mirror) {

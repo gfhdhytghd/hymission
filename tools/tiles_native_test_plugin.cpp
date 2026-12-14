@@ -426,7 +426,7 @@ int window(lua_State* L) {
         if (window->isFloating()) window->layoutTarget()->space()->algorithm()->setTargetGeom(geometry,window->layoutTarget());
         else window->layoutTarget()->setPositionGlobal(geometry);
         window->positionAnimation()->warp(); window->sizeAnimation()->warp();
-        g_pHyprRenderer->damageMonitor(window->m_monitor.lock());
+        Render::renderer()->damageMonitor(window->m_monitor.lock());
     } else if (action=="assert-hit") {
         const Vector2D point{luaL_checknumber(L,3),luaL_checknumber(L,4)};
         const auto hit=Desktop::viewState()->hitTest().windowAt(point,Desktop::View::ALLOW_FLOATING | Desktop::View::RESERVED_EXTENTS | Desktop::View::INPUT_EXTENTS);
@@ -571,7 +571,7 @@ APICALL EXPORT std::string PLUGIN_API_VERSION() { return HYPRLAND_API_VERSION; }
 APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
     fixtureHandle=handle;
     captureDamageListener=Event::bus()->m_events.render.preChecks.listen([](PHLMONITOR monitor) {
-        if (recordingFrames && captureFullDamage && (captureMonitor.empty() || captureMonitor==monitor->m_name)) g_pHyprRenderer->damageMonitor(monitor);
+        if (recordingFrames && captureFullDamage && (captureMonitor.empty() || captureMonitor==monitor->m_name)) Render::renderer()->damageMonitor(monitor);
     });
     frameListener=Event::bus()->m_events.render.stage.listen([](Event::SRenderStageEvent event) { frameProfile.stage(event);
         // A partial workbuffer is undefined outside damage. Read the completed
