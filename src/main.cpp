@@ -39,7 +39,7 @@ inline hymission::OwnerBinding<WP<Config::IConfigManager>> g_configManager;
 inline CHyprSignalListener g_configPreReload;
 
 wl_event_loop* hymission::hyprlandEventLoop() {
-    return g_pCompositor ? g_pCompositor->m_wlEventLoop : nullptr;
+    return Core::compositor() ? Core::compositor()->m_wlEventLoop : nullptr;
 }
 
 namespace {

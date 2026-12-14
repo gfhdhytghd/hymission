@@ -14,7 +14,7 @@ inline Render::CRenderContext& renderContext() {
 // array objects or framebuffer blits. Plugin passes that need them must fall
 // back before touching GL state.
 inline bool legacyGLES2Renderer() {
-    return Render::GL::g_pHyprOpenGL && Render::GL::g_pHyprOpenGL->m_eglContextVersion == Render::GL::CHyprOpenGLImpl::EGL_CONTEXT_GLES_2_0;
+    return Render::GL::gl() && Render::GL::gl()->m_eglContextVersion == Render::GL::CHyprOpenGLImpl::EGL_CONTEXT_GLES_2_0;
 }
 
 class RenderContextScope {

@@ -1,3 +1,4 @@
+# Development API target: Hyprland eccffbcc (runtime validation pending).
 [repository]
 name = "hymission"
 authors = ["wilf"]

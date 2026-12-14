@@ -40,36 +40,23 @@ https://github.com/user-attachments/assets/7d711730-72f6-4165-94fa-af38bae37385
 
 ## Hyprland compatibility
 
-`master` follows the latest official Hyprland release: **v0.57.2** =
-`hyprwm/Hyprland` [`11cbc6c5`](https://github.com/hyprwm/Hyprland/releases/tag/v0.57.2),
-with locked aquamarine `52ea11f`. `hyprland-master` tracks official `hyprwm/Hyprland`
-`main`. A `my-hyprland-master` branch exists only while the project's fork
-`gfhdhytghd/Hyprland` needs plugin source changes that the official tree does
-not; currently the same source builds for both.
+This fork's `hyprland-master` branch targets official `hyprwm/Hyprland` development
+`main`. The current source port targets commit
+[`eccffbcc7508c351340039a99eb9350608ef154b`](https://github.com/hyprwm/Hyprland/commit/eccffbcc7508c351340039a99eb9350608ef154b),
+which is recorded in `flake.lock`. Compilation, hook ABI checks, and runtime
+acceptance for this port are pending; the changes have only been reviewed
+against the exact Hyprland source revisions.
 
-Same-named tags of different trees are different commits with a different ABI
-(the fork's v0.57.0 is `f6725e43`): always build against the headers of the
-compositor that will load the plugin. When they do not match the running
-compositor, the plugin refuses to load and shows a notification; rebuild it for
-that compositor (`hyprpm` builds from the running compositor's own headers).
+Always build the plugin against the headers of the compositor that will load
+it. In a NixOS flake, set `hymission.inputs.hyprland.follows = "hyprland"` to
+use the same input as the compositor. Updating that input may require additional
+plugin API adaptations.
 
+The port includes upstream hymission's development changes from `b5afa323` and
+the subsequent Hyprland namespace/getter refactor from `6cea1c90` to `eccffbcc`.
 See the [compatibility record](docs/compatibility/hyprland-master.md) for the
-tested revisions, the hook ABI checks and runtime evidence limits.
-
-The flake builds against v0.57.2 reproducibly:
-
-```sh
-nix build -L .#hymission
-```
-
-On `hyprland-master`, `nix flake update hyprland` moves the lock to the latest
-official `main`; commit the updated `flake.lock` with any required API fixes
-after the build and offline tests pass. The compatibility workflow checks
-official `main` daily and on `hyprland-master` pushes/PRs, and records resolved
-input revisions. GitHub schedules only activate when the workflow also exists on
-the repository's default branch. A successful build does not establish live
-compositor behavior; runtime acceptance is separate and plugin reloads must be
-performed from a safe context.
+changes and remaining validation. A successful build alone does not establish
+live compositor behavior.
 
 ## Installation
 

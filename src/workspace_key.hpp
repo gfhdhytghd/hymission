@@ -1,11 +1,11 @@
 #pragma once
 
-#include <hyprland/src/state/WorkspaceState.hpp>
+#include <hyprland/src/state/workspace/State.hpp>
 #include <hyprland/src/state/MonitorState.hpp>
 #include <hyprland/src/state/workspace/Resolver.hpp>
 #include <hyprland/src/desktop/history/WorkspaceHistoryTracker.hpp>
 #include <hyprland/src/workspace/RegularWorkspace.hpp>
-#include <hyprland/src/managers/eventLoop/EventLoopManager.hpp>
+#include <hyprland/src/eventLoop/EventLoopManager.hpp>
 
 #include "idle_task.hpp"
 
@@ -51,7 +51,7 @@ inline void rememberWorkspaceKeys() {
     // The native relative resolver orders named workspaces in reverse state
     // order, ahead of numbered ones. Seed that order before a sort comparator
     // can observe a named key for the first time.
-    for (const auto& workspace : State::workspaceState()->workspacesCopy()) {
+    for (const auto& workspace : State::Workspace::state()->workspacesCopy()) {
         if (!workspace->numberedID())
             (void)workspaceKey(State::Workspace::STarget{workspace->id(), workspace->addressableName(), workspace->displayName(), workspace->type()});
     }
@@ -84,7 +84,7 @@ inline State::Workspace::STarget workspaceTarget(WorkspaceKey key) {
 
 inline PHLWORKSPACE workspaceForKey(WorkspaceKey key) {
     const auto target = workspaceTarget(key);
-    return target.valid() ? State::workspaceState()->find(target) : nullptr;
+    return target.valid() ? State::Workspace::state()->find(target) : nullptr;
 }
 
 // Hyprland 0.57 emits workspace.createdLate (Lua's workspace.created) for a new
@@ -105,7 +105,7 @@ inline std::vector<PendingWorkspaceReady> pendingWorkspaceReady;
 inline void readyWorkspaceLater(const PHLWORKSPACE& workspace) {
     if (!workspace)
         return;
-    if (!g_pEventLoopManager) {
+    if (!EventLoop::mgr()) {
         workspace->ready();
         return;
     }
@@ -132,7 +132,7 @@ inline void finishWorkspaceReadiness() {
 }
 
 inline PHLWORKSPACE createWorkspace(const State::Workspace::STarget& target, const PHLMONITOR& monitor, bool isEmpty = true) {
-    auto workspace = State::workspaceState()->create(target, monitor, isEmpty);
+    auto workspace = State::Workspace::state()->create(target, monitor, isEmpty);
     readyWorkspaceLater(workspace);
     return workspace;
 }

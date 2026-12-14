@@ -2,7 +2,6 @@
 
 #include "hook_broker.hpp"
 #include "idle_task.hpp"
-struct SEventLoopDoLaterLock;
 
 #include "workspace_key.hpp"
 #include <hyprland/src/desktop/view/window/WindowPresentation.hpp>
@@ -39,9 +38,9 @@ struct SEventLoopDoLaterLock;
 #include <hyprland/src/layout/algorithm/TiledAlgorithm.hpp>
 #include <hyprland/src/layout/space/Space.hpp>
 #include <hyprland/src/layout/supplementary/WorkspaceAlgoMatcher.hpp>
-#include <hyprland/src/managers/fullscreen/FullscreenController.hpp>
-#include <hyprland/src/managers/input/trackpad/GestureTypes.hpp>
-#include <hyprland/src/managers/input/trackpad/gestures/ITrackpadGesture.hpp>
+#include <hyprland/src/fullscreen/FullscreenController.hpp>
+#include <hyprland/src/input/trackpad/GestureTypes.hpp>
+#include <hyprland/src/input/trackpad/gestures/ITrackpadGesture.hpp>
 #include <hyprland/src/plugins/HookSystem.hpp>
 #include <hyprland/src/plugins/PluginAPI.hpp>
 #include <hyprland/src/render/Framebuffer.hpp>
@@ -53,7 +52,9 @@ struct SEventLoopDoLaterLock;
 #include "overview_logic.hpp"
 #include "stage_logic.hpp"
 
-class CEventLoopTimer;
+namespace EventLoop {
+    class CEventLoopTimer;
+}
 struct wl_event_source;
 
 namespace hymission {
@@ -131,7 +132,7 @@ class OverviewController {
     bool                shouldRenderWindowHook(const PHLWINDOW& window, const PHLMONITOR& monitor);
     Render::SWindowRenderPresentation effectiveAlphaHook(const Desktop::View::CWindowPresentation* presentation, Render::eSceneMode mode);
     void                borderDrawHook(void* borderDecorationThisptr, const PHLMONITOR& monitor, const float& alpha, const Render::SWindowRenderPresentation& presentation);
-    void                customShadowHook(void*, const CBox&, int, float, int, const Config::CGradientValueData&, float, const Render::SWindowRenderPresentation&);
+    void                customShadowHook(void*, const CBox&, Math::SCornerRadii, float, int, const Config::CGradientValueData&, float, const Render::SWindowRenderPresentation&);
     void                shadowDrawHook(void* shadowDecorationThisptr, const PHLMONITOR& monitor, const float& alpha, const Render::SWindowRenderPresentation& presentation);
     void                groupBarDrawHook(void* groupBarDecorationThisptr, const PHLMONITOR& monitor, const float& alpha, const Render::SWindowRenderPresentation& presentation);
     void                calculateUVForSurfaceHook(const PHLWINDOW& window, SP<CWLSurfaceResource> surface, const PHLMONITOR& monitor, bool main, const Vector2D& projSize,
@@ -378,7 +379,7 @@ class OverviewController {
         Vector2D localPos;
         double   w = 0.0;
         double   h = 0.0;
-        int      rounding = 0;
+        Math::SCornerRadii rounding;
         bool     dontRound = true;
         float    roundingPower = 2.0F;
         float    alpha = 1.0F;
@@ -537,7 +538,7 @@ class OverviewController {
     using EffectiveAlphaFn = Render::SWindowRenderPresentation (*)(const Desktop::View::CWindowPresentation*, Render::eSceneMode);
     using RendererDrawElementFn = void (*)(void*, Render::CRenderContext&, WP<IPassElement>, const CRegion&);
     using RenderLayerFn = void (*)(void*, Render::CRenderContext&, PHLLS, PHLMONITOR, const Time::steady_tp&, bool, bool, bool);
-    using CustomShadowFn = void (*)(void*, Render::CRenderContext&, const CBox&, int, float, int, const Config::CGradientValueData&, float, const Render::SWindowRenderPresentation&);
+    using CustomShadowFn = void (*)(void*, Render::CRenderContext&, const CBox&, Math::SCornerRadii, float, int, const Config::CGradientValueData&, float, const Render::SWindowRenderPresentation&);
     using BorderDrawFn = void (*)(void*, Render::CRenderContext&, PHLMONITOR, const float&, const Render::SWindowRenderPresentation&);
     using CalculateUVForSurfaceFn = void (*)(void*, Render::CRenderContext&, PHLWINDOW, SP<CWLSurfaceResource>, PHLMONITOR, bool, const Vector2D&, const Vector2D&, bool);
     using DispatcherHandler = std::function<SDispatchResult(std::string)>;
@@ -1010,10 +1011,10 @@ class OverviewController {
     long                      m_damageTrackingBackup = 2;
     bool                      m_animationsEnabledOverridden = false;
     long                      m_animationsEnabledBackup = 1;
-    SP<CEventLoopTimer>       m_animationsEnabledRestoreTimer;
-    SP<CEventLoopTimer>       m_toggleSwitchReleasePollTimer;
-    SP<CEventLoopTimer>       m_pickLetterPrefixTimer;
-    SP<CEventLoopTimer>       m_stripRefreshTimer;
+    SP<EventLoop::CEventLoopTimer>       m_animationsEnabledRestoreTimer;
+    SP<EventLoop::CEventLoopTimer>       m_toggleSwitchReleasePollTimer;
+    SP<EventLoop::CEventLoopTimer>       m_pickLetterPrefixTimer;
+    SP<EventLoop::CEventLoopTimer>       m_stripRefreshTimer;
     std::unordered_map<PHLWINDOW, std::uint64_t> m_windowMruSerials;
     std::uint64_t            m_nextWindowMruSerial = 1;
     bool                      m_deactivatePending = false;
@@ -1059,7 +1060,7 @@ class OverviewController {
     StripPreviewContext      m_stripPreviewContext;
     std::vector<HiddenStripLayerProxy> m_hiddenStripLayerProxies;
     DeferredSnapshotRefresh m_hiddenStripProxyRefresh;
-    SP<CEventLoopTimer> m_hiddenStripProxyRefreshTimer;
+    SP<EventLoop::CEventLoopTimer> m_hiddenStripProxyRefreshTimer;
     bool                     m_applyingWorkspaceTransitionCommit = false;
     bool                     m_applyingThumbnailNewWindowPlacement = false;
     bool                     m_rebuildVisibleStateAfterWorkspaceTransitionCommit = false;
@@ -1073,7 +1074,7 @@ class OverviewController {
     std::size_t              m_stripSnapshotRenderDepth = 0;
     std::size_t              m_externalRawWindowRenderDepth = 0;
     std::string              m_externalRawWindowRenderToken;
-    SP<CEventLoopTimer>      m_externalRawWindowRenderTimer;
+    SP<EventLoop::CEventLoopTimer>      m_externalRawWindowRenderTimer;
     std::string              m_externalCaptureInputToken;
     std::chrono::steady_clock::time_point m_externalCaptureInputSuppressUntil = {};
     bool                     m_stripSnapshotsDirty = false;

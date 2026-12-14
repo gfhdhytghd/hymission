@@ -1,5 +1,39 @@
 # Hyprland compatibility baseline
 
+## Development source port (2026-12-14)
+
+- Target compositor: official `hyprwm/Hyprland`
+  `eccffbcc7508c351340039a99eb9350608ef154b`.
+- Development baseline: upstream hymission `b5afa3232dcd3c84a0e061d172e70de56229fd42`,
+  whose Hyprland input was `6cea1c9000165431b756d7c904676863ef6ca60f`.
+- The user fork previously contained release implementations on its
+  `hyprland-master` branch. This port imports the existing development workspace
+  signatures (`noFocus`, `Monitor::eWorkspaceChangeProps`) and corner radii
+  changes before adapting the next 29 Hyprland commits.
+- Moved includes: input, seat, session lock, event loop, and fullscreen headers;
+  removed workspace state compatibility headers are replaced with their
+  `state/workspace` implementations.
+- Replaced compositor, renderer, OpenGL, layout, input, workspace swipe,
+  trackpad, event loop, seat, session lock, and logger globals with getters.
+- Qualified input/swipe types and event loop timers, including the timer
+  forward declaration and callback/member types.
+- Updated exported input/swipe signature strings in the production hook lookup
+  tables and the native test fixture. Updated generated ABI-check includes and
+  class names, and the hook lookup test's mangled symbol fixture.
+- `CFunctionHook` and `HyprlandAPI` remain in their original namespaces.
+- The standalone flake follows Hyprland `main`; its lock records the source
+  revision above. A consuming flake can continue overriding the input with
+  `follows`, without pinning its compositor in this project.
+- Validation performed: source review against both exact Hyprland trees,
+  source include-path checks, Python syntax checks, mangled symbol demangling,
+  diff whitespace checks, and clean patch application checks.
+- Not performed for this port: compilation, CTest, binary hook ABI audit, or
+  compositor runtime checks. No compatibility pass is claimed.
+
+The release records below are historical evidence for the release source;
+they do not validate this development port.
+
+
 ## Current release baseline (2026-11-11)
 
 - `master`: official `hyprwm/Hyprland` release `v0.57.2` =

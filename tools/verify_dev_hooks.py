@@ -33,9 +33,9 @@ OVERVIEW = {
     'WorkspaceSwipeBeginFn': ('CWorkspaceSwipeGesture', 'begin'),
     'WorkspaceSwipeUpdateFn': ('CWorkspaceSwipeGesture', 'update'),
     'WorkspaceSwipeEndFn': ('CWorkspaceSwipeGesture', 'end'),
-    'UnifiedWorkspaceSwipeBeginFn': ('CUnifiedWorkspaceSwipeGesture', 'begin'),
-    'UnifiedWorkspaceSwipeUpdateFn': ('CUnifiedWorkspaceSwipeGesture', 'update'),
-    'UnifiedWorkspaceSwipeEndFn': ('CUnifiedWorkspaceSwipeGesture', 'end'),
+    'UnifiedWorkspaceSwipeBeginFn': ('Input::CUnifiedWorkspaceSwipeGesture', 'begin'),
+    'UnifiedWorkspaceSwipeUpdateFn': ('Input::CUnifiedWorkspaceSwipeGesture', 'update'),
+    'UnifiedWorkspaceSwipeEndFn': ('Input::CUnifiedWorkspaceSwipeGesture', 'end'),
     'ScrollMoveGestureBeginFn': ('CScrollMoveTrackpadGesture', 'begin'),
     'ScrollMoveGestureUpdateFn': ('CScrollMoveTrackpadGesture', 'update'),
     'ScrollMoveGestureEndFn': ('CScrollMoveTrackpadGesture', 'end'),
@@ -53,9 +53,9 @@ STAGE = {
     'SurfaceVisibleFn': ('CSurfacePassElement', 'visibleRegion'),
     'SurfaceUVFn': ('Render::IElementRenderer', 'calculateUVForSurface'),
     'ChangeWorkspaceFn': ('Monitor::CMonitor', 'changeWorkspace'),
-    'SwipeBeginFn': ('CUnifiedWorkspaceSwipeGesture', 'begin'),
-    'SwipeUpdateFn': ('CUnifiedWorkspaceSwipeGesture', 'update'),
-    'SwipeEndFn': ('CUnifiedWorkspaceSwipeGesture', 'end'),
+    'SwipeBeginFn': ('Input::CUnifiedWorkspaceSwipeGesture', 'begin'),
+    'SwipeUpdateFn': ('Input::CUnifiedWorkspaceSwipeGesture', 'update'),
+    'SwipeEndFn': ('Input::CUnifiedWorkspaceSwipeGesture', 'end'),
     'BlurFramebufferFn': ('Render::IHyprRenderer', 'blurMainFramebuffer'),
     'FadeoutsFn': ('Render::IHyprRenderer', 'renderFadeouts'),
 }
@@ -95,9 +95,9 @@ def main():
 #include <hyprland/src/desktop/state/ViewHitTester.hpp>
 #include <hyprland/src/layout/algorithm/tiled/scrolling/ScrollingAlgorithm.hpp>
 #include <hyprland/src/layout/supplementary/DragController.hpp>
-#include <hyprland/src/managers/input/UnifiedWorkspaceSwipeGesture.hpp>
-#include <hyprland/src/managers/input/trackpad/gestures/WorkspaceSwipeGesture.hpp>
-#include <hyprland/src/managers/input/trackpad/gestures/ScrollMoveGesture.hpp>
+#include <hyprland/src/input/UnifiedWorkspaceSwipeGesture.hpp>
+#include <hyprland/src/input/trackpad/gestures/WorkspaceSwipeGesture.hpp>
+#include <hyprland/src/input/trackpad/gestures/ScrollMoveGesture.hpp>
 #include <hyprland/src/animation/WorkspaceAnimationController.hpp>
 #include <hyprland/src/render/GLRenderer.hpp>
 #include <hyprland/src/render/ElementRenderer.hpp>
@@ -131,8 +131,8 @@ struct Member<R (*)(This, Args...), Class> {
     for cls in ['CHyprDropShadowDecoration', 'CHyprGroupBarDecoration']:
         generated += f'static_assert(std::is_member_function_pointer_v<decltype(static_cast<Member<Overview::BorderDrawFn, {cls}>::Type>(&{cls}::draw))>);\n'
     generated += 'static_assert(std::is_member_function_pointer_v<decltype(static_cast<Member<Overview::SurfaceBlurNeedsFn, CSurfacePassElement>::Type>(&CSurfacePassElement::needsPrecomputeBlur))>);\n'
-    for name, method in [('FullscreenFn', 'fullscreenWindow'), ('FullscreenStateFn', 'fullscreenWindow'), ('WorkspaceFn', 'changeWorkspace'), ('WorkspaceFn', 'changeWorkspaceOnCurrentMonitor')]:
-        generated += f'using Action{name} = {aa[name].replace("Result", "Config::Actions::ActionResult")};\n' if name != 'WorkspaceFn' or method == 'changeWorkspace' else ''
+    for name, method in [('FullscreenFn', 'fullscreenWindow'), ('FullscreenStateFn', 'fullscreenWindow'), ('WorkspaceFn', 'changeWorkspace'), ('WorkspaceOnMonitorFn', 'changeWorkspaceOnCurrentMonitor')]:
+        generated += f'using Action{name} = {aa[name].replace("Result", "Config::Actions::ActionResult")};\n'
         generated += f'static_assert(std::is_same_v<Action{name}, decltype(static_cast<Action{name}>(&Config::Actions::{method}))>);\n'
     generated += 'using GradientFn = CAnimatedDecorationGradient::SRenderState (CAnimatedDecorationGradient::*)() const;\nstatic_assert(std::is_same_v<GradientFn, decltype(&CAnimatedDecorationGradient::renderState)>);\n'
     source = build / 'hook-abi-check.cpp'
