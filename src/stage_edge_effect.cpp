@@ -1,17 +1,21 @@
 #include "stage_edge_effect.hpp"
 #include "stage_edge_shader.hpp"
-#include "stage_edge_native_framebuffer.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <hyprland/src/config/ConfigValue.hpp>
 #include <hyprland/src/debug/log/Logger.hpp>
 #include <hyprland/src/output/Monitor.hpp>
+// Check the renderer's EGL context without switching the current context.
+// Hyprland only exposes makeEGLCurrent(), which can change the active context.
+#define private public
 #include <hyprland/src/render/OpenGL.hpp>
+#undef private
 #include <hyprland/src/render/Renderer.hpp>
 #include <hyprutils/utils/ScopeGuard.hpp>
 
 #include "render_context.hpp"
+#include "stage_edge_native_framebuffer.hpp"
 
 namespace hymission {
 

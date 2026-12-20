@@ -673,9 +673,7 @@ struct TilesController::Impl {
             }
             if (window->positionAnimation()->goal()==expected.pos() && window->sizeAnimation()->goal()==expected.size()) return;
         }
-        const bool queued=Fullscreen::controller()->m_windowPosSettingQueued;
-        Fullscreen::controller()->m_windowPosSettingQueued=true;
-        Hyprutils::Utils::CScopeGuard restore{[&] { Fullscreen::controller()->m_windowPosSettingQueued=queued; }};
+        const auto allowPosition = Fullscreen::controller()->allowWindowPosSetting();
         layoutTarget->setPositionGlobal(desired);
     }
     static void fsSet(Fullscreen::IFullscreenHandler* handler, SP<Layout::ITarget> target) {
@@ -1388,10 +1386,8 @@ void TilesController::Impl::reconcile() {
             const auto target=fullscreen->layoutTarget();
             const auto desired=CBox{mon->m_position,mon->m_size};
             if (fullscreen->positionAnimation()->goal()!=desired.pos() || fullscreen->sizeAnimation()->goal()!=desired.size()) {
-                const bool queued=Fullscreen::controller()->m_windowPosSettingQueued;
-                Fullscreen::controller()->m_windowPosSettingQueued=true;
+                const auto allowPosition = Fullscreen::controller()->allowWindowPosSetting();
                 target->setPositionGlobal(desired);
-                Fullscreen::controller()->m_windowPosSettingQueued=queued;
             }
         }
     }

@@ -1,6 +1,5 @@
 #include "native_function_lookup.hpp"
 #include "hook_broker.hpp"
-#include "overview_controller.hpp"
 #include "hook_abi.hpp"
 #include "corner_radii.hpp"
 #include "numeric_config.hpp"
@@ -43,6 +42,13 @@
 
 #include "state_json.hpp"
 
+// Overview keeps forced focus until the next input event. refocusForced()
+// clears it immediately, and there is no public API for a persistent target.
+#define private public
+#include <hyprland/src/input/InputManager.hpp>
+#undef private
+#include "overview_controller.hpp"
+
 #define private public
 #include <hyprland/src/layout/algorithm/tiled/scrolling/ScrollingAlgorithm.hpp>
 #include <hyprland/src/input/trackpad/TrackpadGestures.hpp>
@@ -57,6 +63,7 @@
 #include <hyprland/src/config/ConfigValue.hpp>
 #include <hyprland/src/desktop/state/FocusState.hpp>
 #include <hyprland/src/desktop/view/Group.hpp>
+#include <hyprland/src/desktop/view/window/Window.hpp>
 #include <hyprland/src/desktop/view/window/WindowGroupMembership.hpp>
 #include <hyprland/src/desktop/view/window/WindowMetadata.hpp>
 #include <hyprland/src/desktop/view/window/WindowPresentation.hpp>
@@ -83,7 +90,6 @@
 #include <hyprland/src/ipc/s2/S2.hpp>
 #include <hyprland/src/eventLoop/EventLoopManager.hpp>
 #include <hyprland/src/eventLoop/EventLoopTimer.hpp>
-#include <hyprland/src/input/InputManager.hpp>
 #include <hyprland/src/input/trackpad/gestures/ITrackpadGesture.hpp>
 #include <hyprland/src/input/trackpad/gestures/ScrollMoveGesture.hpp>
 #include <hyprland/src/input/trackpad/gestures/WorkspaceSwipeGesture.hpp>
@@ -3788,9 +3794,9 @@ bool OverviewController::ensureSearchInputFocus() {
         const auto surface = resource ? resource->m_surface.lock() : nullptr;
         if (!surface)
             continue;
-        if (Seat::mgr()->m_state.keyboardFocus.lock() != surface)
+        if (Seat::mgr()->state().keyboardFocus.lock() != surface)
             Desktop::focusState()->rawSurfaceFocus(surface);
-        if (Seat::mgr()->m_state.keyboardFocus.lock() != surface)
+        if (Seat::mgr()->state().keyboardFocus.lock() != surface)
             return false;
         for (const auto& key : m_searchPendingKeys) {
             Seat::mgr()->sendKeyboardMods(key.depressed, key.latched, key.locked, key.group);
