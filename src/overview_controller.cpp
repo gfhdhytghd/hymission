@@ -10784,7 +10784,12 @@ bool OverviewController::clearWorkspaceFullscreenForExitTarget(const PHLWINDOW& 
 
     Fullscreen::controller()->setFullscreenMode(fullscreenWindow, FSMODE_NONE);
 
-    if (backupIt->workspace) {
+    // Hyprland just restored fullscreen alpha for the uncovered windows. Replaying
+    // their pre-overview values at teardown would hide the newly focused window.
+    if (!Fullscreen::controller()->hasFullscreen(backupIt->workspace)) {
+        std::erase_if(m_fullscreenAlphaBackups, [&](const FullscreenAlphaBackup& backup) {
+            return backup.window && backup.window->m_workspace == backupIt->workspace;
+        });
     }
     if (const auto workspaceMonitor = backupIt->workspace->m_monitor.lock())
         workspaceMonitor->m_solitaryClient.reset();
