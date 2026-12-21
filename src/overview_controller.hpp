@@ -212,6 +212,7 @@ class OverviewController {
         PHLWINDOW window;
         float     value = 1.0F;
         float     goal = 1.0F;
+        bool      wasCovered = false;
     };
 
     struct ManagedWindow {
