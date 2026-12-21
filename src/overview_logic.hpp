@@ -28,6 +28,22 @@ constexpr bool scrollGestureOwnsFollowFocusRestore(bool stageTarget, bool previo
     return handingOff && !rawCapture && !pinned && hasWorkspace && !activeWorkspace;
 }
 
+template <typename IsBlocked>
+[[nodiscard]] constexpr bool fullscreenAlphaCovered(bool pinned, IsBlocked isBlocked) {
+    return !pinned && isBlocked();
+}
+
+[[nodiscard]] constexpr bool shouldDropFullscreenAlphaBackupOnClose(bool wasCovered, bool hasMappedWorkspace, bool covered) {
+    return wasCovered && hasMappedWorkspace && !covered;
+}
+
+[[nodiscard]] constexpr std::optional<float> fullscreenAlphaRestoreGoal(bool wasCovered, bool hasMappedWorkspace, bool covered, float snapshotGoal) {
+    if (!hasMappedWorkspace)
+        return snapshotGoal;
+    if (wasCovered && covered)
+        return 0.0F;
+    return std::nullopt;
+}
 
 // An explicit click/Enter confirmation must not be replaced by a stale hover
 // target, including when the user selects the window focused before opening.
