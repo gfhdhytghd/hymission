@@ -17,6 +17,7 @@ import shutil
 import signal
 import time
 import subprocess
+import sys
 from pathlib import Path
 
 ROOT = Path('/home/wilf/.local/share/hyprland-plugins-maintenance')
@@ -30,6 +31,23 @@ REPORT = {'done': [], 'attention': []}
 GITHUB_FAILURES = set()
 GITHUB_OK = False
 RETRY_DELAYS = (3600, 14400)
+NETWORK_RETRY_DELAYS = (60, 60, 60, 600)
+TRANSIENT_NETWORK_ERROR = re.compile(
+    r'Could not resolve host|Temporary failure in name resolution|Failed to connect|'
+    r'Connection timed out|Connection refused|Connection reset|Operation timed out|timed out|'
+    r'\b(?:SSL|TLS|gnutls)(?:\b|_)|RPC failed|early EOF|unexpected disconnect|'
+    r'The remote end hung up unexpectedly|'
+    r'\b(?:HTTP(?:/[\d.]+)?[ :]+|returned error:\s*)(?:500|502|503|504)\b|'
+    r'error connecting to api\.github\.com|dial tcp|i/o timeout|no such host|\bEOF\b',
+    re.IGNORECASE,
+)
+NON_RETRYABLE_ERROR = re.compile(
+    r'^usage:|\b(?:HTTP(?:/[\d.]+)?[ :]+|returned error:\s*)4\d\d\b|'
+    r'Authentication failed|Bad credentials|authentication required|gh auth login|'
+    r'repository not found|non-fast-forward|\[rejected\]|'
+    r'SSL certificate problem|certificate verif(?:y|ication) failed',
+    re.IGNORECASE | re.MULTILINE,
+)
 COMMENT_LISTS = ('comments', 'reviews_pr', 'comments_pr')
 REPORT_NAME = '插件运维'
 RUN_STAMP = datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')
@@ -184,6 +202,33 @@ def run(*args, cwd=None):
     return subprocess.check_output(args, cwd=cwd, text=True, stderr=None).strip()
 
 
+def run_net(*args, cwd=None, check=True, stdout=subprocess.PIPE, clone_target=None):
+    """Run a network command, retrying transient failures in place."""
+    clean_clone = clone_target is not None and not clone_target.exists()
+    for attempt, delay in enumerate((*NETWORK_RETRY_DELAYS, None), 1):
+        result = subprocess.run(args, cwd=cwd, stdout=stdout, stderr=subprocess.PIPE, text=True)
+        if result.stderr and (result.returncode or args[0] != 'gh'):
+            print(result.stderr.rstrip('\n'), file=sys.stderr, flush=True)
+        if result.returncode == 0:
+            return result
+
+        transient = TRANSIENT_NETWORK_ERROR.search(result.stderr)
+        if not transient and args[0] == 'gh' and result.stdout:
+            transient = (TRANSIENT_NETWORK_ERROR.search(result.stdout)
+                         and not NON_RETRYABLE_ERROR.search(result.stdout))
+        if delay is None or not transient or NON_RETRYABLE_ERROR.search(result.stderr):
+            if check:
+                result.check_returncode()
+            return result
+
+        if clean_clone and clone_target.is_dir():
+            shutil.rmtree(clone_target)
+        first_line = (result.stderr.strip() or f'exit {result.returncode}').splitlines()[0]
+        print(f'network retry {attempt}/{len(NETWORK_RETRY_DELAYS)} in {delay}s: {" ".join(args)}: {first_line}',
+              file=sys.stderr, flush=True)
+        time.sleep(delay)
+
+
 def github_failure(message):
     if re.search(r'http 401\b|bad credentials|authentication required|gh auth login|gh_token environment variable',
                  message, re.IGNORECASE):
@@ -195,13 +240,14 @@ def github_failure(message):
 
 def api(endpoint, *options):
     global GITHUB_OK
-    result = subprocess.run(('gh', 'api', *options, endpoint), capture_output=True, text=True, check=False)
-    if result.returncode != 0:
-        failure = github_failure(result.stderr)
+    try:
+        result = run_net('gh', 'api', *options, endpoint)
+    except subprocess.CalledProcessError as error:
+        failure = github_failure(error.stderr)
         if failure:
             GITHUB_FAILURES.add(failure)
-        detail = failure or f'exit {result.returncode}'
-        raise PreparationFailure(f'gh api {endpoint}: {detail}')
+        detail = failure or f'exit {error.returncode}'
+        raise PreparationFailure(f'gh api {endpoint}: {detail}') from error
     GITHUB_OK = True
     return json.loads(result.stdout) if result.stdout.strip() else None
 
@@ -345,7 +391,8 @@ def workspace(label, repo):
     checkout = target / 'repo'
     local = Path(CONFIG['repos'][repo]['local'])
     try:
-        run('git', 'clone', '--quiet', '--reference-if-able', str(local), '--dissociate', f'https://github.com/{slug(repo)}.git', str(checkout))
+        run_net('git', 'clone', '--quiet', '--reference-if-able', str(local), '--dissociate',
+                f'https://github.com/{slug(repo)}.git', str(checkout), clone_target=checkout)
     except subprocess.CalledProcessError as error:
         shutil.rmtree(target, ignore_errors=True)
         raise PreparationFailure(f'{repo}: git clone failed (exit {error.returncode})') from error
@@ -422,7 +469,7 @@ def update_local(repo, branch, published):
                    if run('git', 'remote', 'get-url', name, cwd=local).rstrip('/').removesuffix('.git').lower().endswith(slug(repo).lower())), None)
     if not remote:
         return f'{repo}/{branch}: no remote for {slug(repo)}'
-    run('git', 'fetch', '--quiet', '--', remote, ref, cwd=local)
+    run_net('git', 'fetch', '--quiet', '--', remote, ref, cwd=local)
     # A later remote push may advance the tip. The receipt must still name a commit on that branch.
     fetched = run('git', 'rev-parse', '--verify', 'FETCH_HEAD^{commit}', cwd=local)
     if subprocess.run(['git', 'merge-base', '--is-ancestor', published, fetched], cwd=local).returncode != 0:
