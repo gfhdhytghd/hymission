@@ -369,6 +369,11 @@ std::vector<PHLWORKSPACE> workspaceStateWorkspaces() {
     return ::State::workspaceState() ? ::State::workspaceState()->workspacesCopy() : std::vector<PHLWORKSPACE>{};
 }
 
+bool coveredByFullscreen(const PHLWINDOW& window) {
+    const bool pinned = static_cast<bool>(window->m_state & Desktop::View::WINDOW_STATE_PINNED);
+    return fullscreenAlphaCovered(pinned, [&] { return window->isBlockedByFullscreen(); });
+}
+
 bool isWindowFadingOut(const PHLWINDOW&) {
     // v0.56 moved fadeouts out of CWindow. A fading window is no longer kept
     // in the live view list, so live-window callers can treat it as visible.
@@ -2525,8 +2530,16 @@ bool OverviewController::initialize() {
     m_windowCloseListener = events.window.close.listen([this](PHLWINDOW window) {
         if (m_draggedWindowIndex && *m_draggedWindowIndex<m_state.windows.size() && m_state.windows[*m_draggedWindowIndex].window==window)
             clearStripWindowDragState();
-        if (isVisible())
+        if (isVisible() && window) {
             markWindowClosePending(window);
+            // Check coverage before unmap clears the workspace and teardown falls back to the snapshot.
+            std::erase_if(m_fullscreenAlphaBackups, [&](const FullscreenAlphaBackup& backup) {
+                if (backup.window != window)
+                    return false;
+                const bool hasMappedWorkspace = window->mapped() && window->m_workspace;
+                return shouldDropFullscreenAlphaBackupOnClose(backup.wasCovered, hasMappedWorkspace, hasMappedWorkspace && coveredByFullscreen(window));
+            });
+        }
         pruneWindowActivationHistory(window);
         handleWindowSetChange(window, WindowSetChangeKind::General, true);
     });
@@ -10760,8 +10773,6 @@ bool OverviewController::clearWorkspaceFullscreenForExitTarget(const PHLWINDOW& 
 
     Fullscreen::controller()->setFullscreenMode(fullscreenWindow, FSMODE_NONE);
 
-    if (backupIt->workspace) {
-    }
     if (const auto workspaceMonitor = backupIt->workspace->m_monitor.lock())
         workspaceMonitor->m_solitaryClient.reset();
 
@@ -11584,7 +11595,7 @@ void OverviewController::setFullscreenRenderOverride(bool suppress) {
         }
 
         const auto exposeWindow = [&](const PHLWINDOW& window) {
-            if (!window)
+            if (!window || !window->mapped() || isWindowClosePending(window))
                 return;
 
             auto& alpha = window->presentation().alpha(Desktop::View::WINDOW_ALPHA_FULLSCREEN);
@@ -11593,7 +11604,8 @@ void OverviewController::setFullscreenRenderOverride(bool suppress) {
             const bool alreadyBackedUp = existing != m_fullscreenAlphaBackups.end();
             const bool needsOverride = std::abs(alpha->value() - 1.0F) > 0.0001F || std::abs(alpha->goal() - 1.0F) > 0.0001F;
             if (!alreadyBackedUp && needsOverride) {
-                m_fullscreenAlphaBackups.push_back({.window = window, .value = alpha->value(), .goal = alpha->goal()});
+                m_fullscreenAlphaBackups.push_back({.window = window, .value = alpha->value(), .goal = alpha->goal(),
+                                                   .wasCovered = window->m_workspace && coveredByFullscreen(window)});
             }
 
             if (needsOverride) {
@@ -11621,10 +11633,20 @@ void OverviewController::setFullscreenRenderOverride(bool suppress) {
         if (!backup.window)
             continue;
 
+        // Fullscreen can change before teardown, even if the close is aborted.
+        const bool hasMappedWorkspace = backup.window->mapped() && backup.window->m_workspace;
+        const bool covered = hasMappedWorkspace && coveredByFullscreen(backup.window);
+        const auto restoreGoal = fullscreenAlphaRestoreGoal(backup.wasCovered, hasMappedWorkspace, covered, backup.goal);
+        if (!restoreGoal && !covered)
+            continue;
+
         auto& alpha = backup.window->presentation().alpha(Desktop::View::WINDOW_ALPHA_FULLSCREEN);
-        alpha->setValueAndWarp(backup.value);
-        if (std::abs(backup.goal - backup.value) > 0.0001F)
-            *alpha = backup.goal;
+        if (restoreGoal)
+            alpha->setValueAndWarp(backup.value);
+        // Newly covered windows fade from their current value.
+        const float goal = restoreGoal.value_or(0.0F);
+        if (covered || std::abs(goal - alpha->goal()) > 0.0001F)
+            *alpha = goal;
     }
     m_fullscreenAlphaBackups.clear();
 
