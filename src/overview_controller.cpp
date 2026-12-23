@@ -4440,7 +4440,7 @@ void OverviewController::renderLayerHook(Render::IHyprRenderer* rendererThisptr,
     if (!m_renderLayerOriginal)
         return;
 
-    if (nativeWindowRenderActive()) {
+    if (renderContext().m_renderingCapture || nativeWindowRenderActive()) {
         m_renderLayerOriginal(rendererThisptr, renderContext(), layer, monitor, now, popups, lockscreen, workspaceScene);
         return;
     }
@@ -4858,6 +4858,12 @@ bool OverviewController::saveOverviewMirrorHook(Render::GL::CHyprOpenGLImpl* gl,
         std::erase_if(m_protectedOverviewMirrors, [&](const auto& ref) { return ref.expired() || ref == monitor; });
         if (needsRedaction)
             m_protectedOverviewMirrors.emplace_back(monitor);
+    }
+    if (wasProtected && !copiedProtectedContent && needsRedaction) {
+        // Source damage can leave letterbox pixels untouched. Damage this
+        // output directly: addDamage schedules a frame, and the damage ring
+        // keeps this new damage for the next transaction.
+        monitor->addDamage(CBox{{}, monitor->m_transformedSize});
     }
     return saved;
 }
