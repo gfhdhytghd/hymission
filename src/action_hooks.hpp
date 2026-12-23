@@ -6,6 +6,7 @@
 #include "overview_controller.hpp"
 
 #include <hyprland/src/actions/Actions.hpp>
+#include <hyprland/src/debug/log/Logger.hpp>
 #include <hyprland/src/fullscreen/FullscreenController.hpp>
 #include <hyprland/src/desktop/state/FocusState.hpp>
 #include <hyprland/src/plugins/PluginAPI.hpp>
@@ -73,9 +74,12 @@ inline bool install(HANDLE handle, OverviewController* owner) {
     static_assert(std::is_same_v<WorkspaceOnMonitorFn, decltype(&workspaceOnMonitor)>);
     controller = owner;
     const auto attach = [&](const char* name, const char* signature, auto thunk, auto& original) {
-        void* address=hooks::findSymbol(hooks::findFunctions(handle,name),signature);
-        if (!address)
+        void* address = hooks::findSymbol(hooks::findFunctions(handle, name), signature, true);
+        if (!address) {
+            if (Log::logger())
+                LOG(Log::ERR, "[hymission] expected a unique action hook target for {}", signature);
             return false;
+        }
         auto* hook = hooks::create(handle, address, hooks::target(thunk));
         if (!hook)
             return false;

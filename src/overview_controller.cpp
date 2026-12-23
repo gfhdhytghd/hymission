@@ -85,7 +85,7 @@
 #include <hyprland/src/animation/AnimationManager.hpp>
 #include <hyprland/src/fullscreen/FullscreenController.hpp>
 #include <hyprland/src/pointer/PointerManager.hpp>
-#include <hyprland/src/pointer/cursor/CursorManager.hpp>
+#include <hyprland/src/pointer/cursor/CursorShapeOverrideController.hpp>
 #include <hyprland/src/keybinds/Resolver.hpp>
 #include <hyprland/src/actions/Actions.hpp>
 #include <hyprland/src/seat/SeatManager.hpp>
@@ -2230,7 +2230,7 @@ void hkBorderDraw(void* borderDecorationThisptr, Render::CRenderContext& ctx, PH
     g_controller->borderDrawHook(borderDecorationThisptr, monitor, alpha, presentation);
 }
 
-void hkCustomShadow(void* renderer, Render::CRenderContext& ctx, const CBox& box, Math::SCornerRadii round, float power, int range,
+void hkCustomShadow(Render::GL::CHyprGLRenderer* renderer, Render::CRenderContext& ctx, const CBox& box, Math::SCornerRadii round, float power, int range,
                     const Config::CGradientValueData& color, float alpha, const Render::SWindowRenderPresentation& presentation) {
     RenderContextScope contextScope{ctx};
     if (g_controller)
@@ -2311,7 +2311,7 @@ struct OverviewRendererMembers : Render::IHyprRenderer {
     using Render::IHyprRenderer::renderLayer;
 };
 
-void hkRenderLayer(void* rendererThisptr, Render::CRenderContext& ctx, PHLLS layer, PHLMONITOR monitor, const Time::steady_tp& now, bool popups, bool lockscreen,
+void hkRenderLayer(Render::IHyprRenderer* rendererThisptr, Render::CRenderContext& ctx, PHLLS layer, PHLMONITOR monitor, const Time::steady_tp& now, bool popups, bool lockscreen,
                    bool workspaceScene) {
     RenderContextScope contextScope{ctx};
     if (!g_controller)
@@ -2397,7 +2397,17 @@ OverviewController::OverviewController(HANDLE handle) : m_handle(handle) {
     g_controller = this;
 }
 
+void OverviewController::releaseCloseCursorOverride() {
+    if (!m_closeCursorOverride)
+        return;
+    // CURSOR_OVERRIDE_UNKNOWN has no other user in Hyprland; the plugin owns it.
+    if (Pointer::Cursor::overrideController())
+        Pointer::Cursor::overrideController()->unsetOverride(Pointer::Cursor::CURSOR_OVERRIDE_UNKNOWN);
+    m_closeCursorOverride = false;
+}
+
 OverviewController::~OverviewController() {
+    releaseCloseCursorOverride();
     // Cancel deferred callbacks first: none may run once the plugin unloads.
     m_idleTasks.clear();
     m_tilesRebuild.reset();
@@ -4286,9 +4296,9 @@ bool OverviewController::shouldRenderWindowHook(const Desktop::View::CWindowPres
     if (nativeWindowRenderActive())
         return m_shouldRenderWindowOriginal(presentation, monitor);
 
-    // Hyprland emits window.close while the window is still mapped, then asks
-    // visibleOn() while capturing its native close-animation snapshot.
-    // Never let drag/drop suppression or overview forcing affect that snapshot.
+    // Leave visibleOn() decisions to Hyprland after window.close marks the window.
+    // Native close snapshots check visible() directly and may be captured on
+    // preUnmap before window.close.
     if (isWindowClosePending(window))
         return m_shouldRenderWindowOriginal(presentation, monitor);
 
@@ -4392,7 +4402,7 @@ bool OverviewController::shouldHideLayerSurface(const PHLLS& layer, const PHLMON
     return layerResource->m_current.exclusive > 0;
 }
 
-void OverviewController::renderLayerHook(void* rendererThisptr, PHLLS layer, PHLMONITOR monitor, const Time::steady_tp& now, bool popups, bool lockscreen,
+void OverviewController::renderLayerHook(Render::IHyprRenderer* rendererThisptr, PHLLS layer, PHLMONITOR monitor, const Time::steady_tp& now, bool popups, bool lockscreen,
                                          bool workspaceScene) {
     if (!m_renderLayerOriginal)
         return;
@@ -4637,7 +4647,7 @@ void OverviewController::borderDrawHook(void* borderDecorationThisptr, const PHL
 // Viewflow restores currentWindow inside its deferred custom pass. Transform
 // the shader call here, where that identity is available, rather than relying
 // on the native CHyprDropShadowDecoration hook which custom decorations bypass.
-void OverviewController::customShadowHook(void* renderer, const CBox& box, Math::SCornerRadii round, float power, int range,
+void OverviewController::customShadowHook(Render::GL::CHyprGLRenderer* renderer, const CBox& box, Math::SCornerRadii round, float power, int range,
                                          const Config::CGradientValueData& color, float alpha, const Render::SWindowRenderPresentation& presentation) {
     if (!m_customShadowOriginal)
         return;
@@ -12203,11 +12213,7 @@ void OverviewController::deactivate() {
     cancelAndClearTimer(m_stripRefreshTimer);
     stopSearchInput();
     setDamageTrackingOverride(false);
-    if (m_closeCursorOverride) {
-        if (Pointer::Cursor::mgr())
-            Pointer::Cursor::mgr()->setCursorFromName("left_ptr");
-        m_closeCursorOverride = false;
-    }
+    releaseCloseCursorOverride();
     const auto monitor = m_state.ownerMonitor;
     const auto ownedMonitors = m_state.participatingMonitors;
     const auto fullscreenActiveOriginal = m_fullscreenActiveOriginal;
@@ -12692,18 +12698,15 @@ void OverviewController::updateHoveredFromPointer(bool syncSelection, bool syncR
         m_dragDimStart = {};
     }
 
-    // Cursor: switch to "pointer" while hovering a close button, restore
-    // when leaving. Only call setCursorFromName on transition so we don't
-    // fight the focused client's cursor every mouse-move frame.
+    // Hold a cursor shape override while a close button is hovered: client
+    // cursor requests cannot replace it, and clearing it lets Hyprland restore
+    // the client's own cursor (shape, surface or hidden state).
     if (m_state.hoveredCloseIndex && !m_closeCursorOverride) {
-        if (Pointer::Cursor::mgr())
-            Pointer::Cursor::mgr()->setCursorFromName("pointer");
+        if (Pointer::Cursor::overrideController())
+            Pointer::Cursor::overrideController()->setOverride("pointer", Pointer::Cursor::CURSOR_OVERRIDE_UNKNOWN);
         m_closeCursorOverride = true;
-    } else if (!m_state.hoveredCloseIndex && m_closeCursorOverride) {
-        if (Pointer::Cursor::mgr())
-            Pointer::Cursor::mgr()->setCursorFromName("left_ptr");
-        m_closeCursorOverride = false;
-    }
+    } else if (!m_state.hoveredCloseIndex)
+        releaseCloseCursorOverride();
 
     const bool wantsSelectionRetarget =
         !draggingWindow && syncSelection && m_state.hoveredIndex && focusFollowsMouseEnabled() && allowSelectionRetarget &&

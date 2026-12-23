@@ -10,7 +10,10 @@ struct Member;
 
 template <class R, class This, class... Args, class Class>
 struct Member<R (*)(This, Args...), Class> {
-    using Type = std::conditional_t<std::is_const_v<std::remove_pointer_t<This>>, R (Class::*)(Args...) const, R (Class::*)(Args...)>;
+    static constexpr bool isConst = std::is_const_v<std::remove_pointer_t<This>>;
+    static_assert(std::is_same_v<This, std::conditional_t<isConst, const Class*, Class*>>,
+                  "hook thunk must take a pointer to the native member's class");
+    using Type = std::conditional_t<isConst, R (Class::*)(Args...) const, R (Class::*)(Args...)>;
 };
 
 } // namespace hymission::hook_abi

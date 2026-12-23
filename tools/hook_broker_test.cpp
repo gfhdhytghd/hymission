@@ -75,6 +75,19 @@ int main() {
     assert(!h::findSymbol(aliases,"A::f(OldType)",true));
     aliases.push_back({"_ZN1A1fEi","mispaired",reinterpret_cast<void*>(&first)});
     assert(!h::findSymbol(aliases,"A::f(OldType)")); // distinct overloads remain ambiguous
+    const std::string workspacePtr = "N9Hyprutils6Memory14CSharedPointerIN9Workspace12CHLWorkspaceEEE";
+    const std::string workspaceString = "RKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEE";
+    for (const auto& [prefix, suffix] : std::array{
+             std::pair{"_ZN7Actions15changeWorkspaceE", "b"},
+             std::pair{"_ZN7Actions31changeWorkspaceOnCurrentMonitorE", ""}}) {
+        const auto expected = h::canonicalSymbol(prefix + workspaceString + suffix);
+        assert(!expected.empty());
+        std::vector<Symbol> actions{{prefix + workspacePtr + suffix, "", p}};
+        assert(h::findSymbol(actions, expected) == p); // legacy prefix would bind the pointer overload
+        assert(!h::findSymbol(actions, expected, true));
+        actions.push_back({prefix + workspaceString + suffix, "", reinterpret_cast<void*>(&first)});
+        assert(h::findSymbol(actions, expected, true) == reinterpret_cast<void*>(&first));
+    }
     std::vector<Symbol> shifted{
         {"_ZN5Input29CUnifiedWorkspaceSwipeGesture6updateEd","unrelated preceding function",p},
         {"_ZN1A1fEi","Input::CUnifiedWorkspaceSwipeGesture::update(double)",reinterpret_cast<void*>(&first)},
