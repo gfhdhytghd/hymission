@@ -26,7 +26,14 @@ dir=$STATE/$key
 # Keep the lock file across runs. Unlinking it would let callers lock different inodes for the same prefix.
 exec {prefix_lock}>"$dir.lock"
 flock "$prefix_lock"
-if [ -f "$dir/.ok" ]; then echo "$dir"; exit 0; fi
+# A prefix links the system's hypr* libraries when they were new enough at build time; a system upgrade that
+# bumps a soname breaks it, so a cached prefix is reused only while every library still resolves.
+if [ -f "$dir/.ok" ]; then
+  libs=$(LD_LIBRARY_PATH=$dir/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH} ldd "$dir/bin/Hyprland" 2>&1) || libs="ldd failed: not found"
+  if [[ $libs != *"not found"* ]]; then echo "$dir"; exit 0; fi
+  echo "cached prefix $dir no longer resolves its libraries; rebuilding" >&2
+  rm -f "$dir/.ok"
+fi
 work=$(mktemp -d "$STATE/build.XXXXXX"); log=$work/build.log
 # On failure keep the log next to the cache so the caller can quote it; the partial build itself is discarded.
 cleanup() {
