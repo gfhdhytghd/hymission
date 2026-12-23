@@ -60,6 +60,7 @@
 #include <hyprland/src/state/MonitorState.hpp>
 #include <hyprland/src/state/workspace/State.hpp>
 #include <hyprland/src/desktop/state/GlobalWindowController.hpp>
+#include <hyprland/src/desktop/state/FadingOutState.hpp>
 #include <hyprland/src/desktop/state/ViewState.hpp>
 #include <hyprland/src/desktop/state/WindowState.hpp>
 #include <hyprland/src/config/ConfigValue.hpp>
@@ -105,7 +106,13 @@
 #include <hyprland/src/render/decorations/CHyprDropShadowDecoration.hpp>
 #include <hyprland/src/render/pass/BorderPassElement.hpp>
 #include <hyprland/src/render/pass/PassElement.hpp>
+#include <hyprland/src/output/MonitorResources.hpp>
 #include <hyprutils/math/Region.hpp>
+
+// Check the private capture entry point's type and query its native scanout source.
+#define private public
+#include <hyprland/src/screenshare/ScreenshareManager.hpp>
+#undef private
 
 #include "overview_logic.hpp"
 #include "render_context.hpp"
@@ -2271,6 +2278,14 @@ void hkRendererDrawElement(void* rendererThisptr, Render::CRenderContext& ctx, W
     g_controller->rendererDrawElementHook(rendererThisptr, element, damage);
 }
 
+bool hkSaveOverviewMirror(Render::GL::CHyprOpenGLImpl* gl, Render::CRenderContext& ctx, const CBox& box) {
+    return g_controller->saveOverviewMirrorHook(gl, ctx, box);
+}
+
+void hkCaptureOverviewMonitor(Screenshare::CScreenshareFrame* frame, Render::CRenderContext& ctx) {
+    g_controller->captureOverviewMonitorHook(frame, ctx);
+}
+
 std::vector<UP<IPassElement>> hkSurfaceDraw(void* surfacePassThisptr, Render::CRenderContext& ctx) {
     RenderContextScope contextScope{ctx};
     if (!g_controller)
@@ -2441,6 +2456,17 @@ OverviewController::~OverviewController() {
         m_scrollMoveGestureUpdateFunctionHook->unhook();
     if (m_scrollMoveGestureEndFunctionHook)
         m_scrollMoveGestureEndFunctionHook->unhook();
+
+    // Drop protected copies before detaching the export hook.
+    if (!m_protectedOverviewMirrors.empty() && Render::GL::gl()) {
+        Render::GL::gl()->makeEGLCurrent();
+        for (const auto& ref : m_protectedOverviewMirrors) {
+            if (const auto monitor = ref.lock()) {
+                monitor->resources()->releaseMirrorFB();
+                Monitor::Damage::monitor(monitor);
+            }
+        }
+    }
 
     releaseAllHooks();
     decorationGradientOriginal = nullptr;
@@ -3101,10 +3127,17 @@ bool OverviewController::captureInputSuppressed() const {
 }
 
 void OverviewController::renderStage(eRenderStage stage) {
+    if (stage == RENDER_BEGIN) {
+        const auto monitor = renderContext().m_data.pMonitor.lock();
+        m_protectedOverviewRenderMonitor = overviewHasProtectedContent(monitor) ? monitor : PHLMONITOR{};
+    }
+
     if (sessionLocked())
         return;
 
-    if (m_stripSnapshotRenderDepth > 0)
+    // Workspace export filters native surfaces itself. Keep our cached
+    // thumbnails and drag composites out of that scene.
+    if (renderContext().m_renderingCapture || m_stripSnapshotRenderDepth > 0)
         return;
 
     if (nativeWindowRenderActive())
@@ -4767,6 +4800,75 @@ void OverviewController::rendererDrawElementHook(void* rendererThisptr, WP<IPass
     }
 
     m_rendererDrawElementOriginal(rendererThisptr, renderContext(), element, damage);
+}
+
+bool OverviewController::overviewHasProtectedContent(const PHLMONITOR& monitor) {
+    if (!isVisible() || !ownsMonitor(monitor))
+        return false;
+
+    // A strip card can show another workspace, and a composite drag texture
+    // can sample more than the dragged window. Latch protection for this
+    // overview because cached pixels can outlive their source windows.
+    if (!m_overviewHasProtectedContent) {
+        m_overviewHasProtectedContent =
+            std::ranges::any_of(Desktop::windowState()->windows(), [](const auto& window) {
+                return window && window->m_ruleApplicator->noScreenShare().valueOrDefault();
+            }) ||
+            std::ranges::any_of(Desktop::fadingOutState()->fadeouts(), [](const auto& fadeout) {
+                const auto source = fadeout->source();
+                return source.type == Desktop::eFadeoutSource::WINDOW && source.noScreenShare;
+            });
+    }
+    return m_overviewHasProtectedContent;
+}
+
+bool OverviewController::mirrorHasProtectedOverview(const PHLMONITOR& monitor) const {
+    return monitor && std::ranges::any_of(m_protectedOverviewMirrors, [&](const auto& ref) { return ref == monitor; });
+}
+
+bool OverviewController::saveOverviewMirrorHook(Render::GL::CHyprOpenGLImpl* gl, Render::CRenderContext& ctx, const CBox& box) {
+    const auto monitor = ctx.m_data.pMonitor.lock();
+    const bool saved = m_saveOverviewMirrorOriginal(gl, ctx, box);
+    if (!saved || !monitor || ctx.m_data.finalDamage.empty())
+        return saved;
+
+    // Follow the pixels into mirrors of this output. Keep the marker across
+    // partial copies so stale overview pixels cannot escape after deactivation.
+    const auto mirrorSource = monitor->m_mirrorOf.lock();
+    const bool copiedProtectedContent = mirrorSource ? mirrorHasProtectedOverview(mirrorSource) :
+        m_protectedOverviewRenderMonitor == monitor || overviewHasProtectedContent(monitor);
+    const bool wasProtected = mirrorHasProtectedOverview(monitor);
+    if (!wasProtected && !copiedProtectedContent)
+        return saved;
+
+    CRegion remaining{0, 0, monitor->m_transformedSize.x, monitor->m_transformedSize.y};
+    remaining.subtract(ctx.m_data.finalDamage);
+    const bool needsRedaction = overviewMirrorNeedsRedaction(wasProtected, copiedProtectedContent, remaining.empty());
+    if (wasProtected != needsRedaction) {
+        std::erase_if(m_protectedOverviewMirrors, [&](const auto& ref) { return ref.expired() || ref == monitor; });
+        if (needsRedaction)
+            m_protectedOverviewMirrors.emplace_back(monitor);
+    }
+    return saved;
+}
+
+void OverviewController::captureOverviewMonitorHook(Screenshare::CScreenshareFrame* frame, Render::CRenderContext& ctx) {
+    const auto monitor = ctx.m_data.pMonitor.lock();
+    const auto source = monitor && monitor->m_mirrorOf ? monitor->m_mirrorOf.lock() : monitor;
+    if (!overviewHasProtectedContent(source) && (!mirrorHasProtectedOverview(monitor) || frame->scanoutSource())) {
+        m_captureOverviewMonitorOriginal(frame, ctx);
+        return;
+    }
+
+    // The mirror texture already contains all of the composited pixels,
+    // including blur, popups and cached previews. Black out the export before
+    // it can sample that texture, including permission snapshots and crops.
+    const auto state = ctx.saveDrawState();
+    const auto size = ctx.m_data.currentFB->m_size;
+    ctx.m_data.damage = CRegion{0, 0, size.x, size.y};
+    ctx.m_data.transformDamage = false;
+    Render::renderer()->startRenderPass(ctx);
+    Render::renderer()->draw(ctx, CClearPassElement::SClearData{.color = Colors::BLACK}, ctx.m_data.damage);
 }
 
 SDispatchResult OverviewController::fullscreenDispatcherHook(std::string args) {
@@ -7850,6 +7952,11 @@ void OverviewController::setAnimationsEnabledOverride(bool disable, std::optiona
 }
 
 void OverviewController::releaseAllHooks() {
+    for (auto** hook : {&m_captureOverviewMonitorHook, &m_saveOverviewMirrorHook}) {
+        if (*hook)
+            hooks::remove(m_handle, *hook);
+        *hook = nullptr;
+    }
     for (auto** hook : {&m_surfaceTexBoxHook, &m_surfaceBoundingBoxHook, &m_surfaceOpaqueRegionHook, &m_surfaceVisibleRegionHook, &m_surfaceDrawHook, &m_surfaceNeedsLiveBlurHook, &m_surfaceNeedsPrecomputeBlurHook, &m_shouldRenderWindowHook, &m_effectiveAlphaHook, &m_rendererDrawElementHook, &m_borderDrawHook, &m_shadowDrawHook, &m_customShadowHook, &m_groupBarDrawHook, &m_calculateUVForSurfaceHook, &m_workspaceSwipeBeginFunctionHook, &m_workspaceSwipeUpdateFunctionHook, &m_workspaceSwipeEndFunctionHook, &m_unifiedWorkspaceSwipeBeginFunctionHook, &m_unifiedWorkspaceSwipeUpdateFunctionHook, &m_unifiedWorkspaceSwipeEndFunctionHook, &m_scrollMoveGestureBeginFunctionHook, &m_scrollMoveGestureUpdateFunctionHook, &m_scrollMoveGestureEndFunctionHook, &m_decorationGradientHook, &m_renderLayerHook}) {
         if (*hook) hooks::remove(m_handle,*hook);
         *hook=nullptr;
@@ -7896,6 +8003,10 @@ bool OverviewController::initFailed(const std::string& reason) {
 }
 
 bool OverviewController::installHooks() {
+    static_assert(std::is_same_v<SaveOverviewMirrorFn, decltype(&hkSaveOverviewMirror)>);
+    HYMISSION_NATIVE_HOOK_ABI(SaveOverviewMirrorFn, Render::GL::CHyprOpenGLImpl, Render::GL::CHyprOpenGLImpl, saveBufferForMirror);
+    static_assert(std::is_same_v<CaptureOverviewMonitorFn, decltype(&hkCaptureOverviewMonitor)>);
+    HYMISSION_NATIVE_HOOK_ABI(CaptureOverviewMonitorFn, Screenshare::CScreenshareFrame, Screenshare::CScreenshareFrame, renderMonitor);
     static_assert(std::is_same_v<SurfaceGetTexBoxFn, decltype(&hkSurfaceTexBox)>);
     static_assert(std::is_same_v<SurfaceBoundingBoxFn, decltype(&hkSurfaceBoundingBox)>);
     static_assert(std::is_same_v<SurfaceOpaqueRegionFn, decltype(&hkSurfaceOpaqueRegion)>);
@@ -7932,6 +8043,22 @@ bool OverviewController::installHooks() {
                       hooks::target(&hookDecorationGradient)) || !m_decorationGradientHook->hook())
         return initFailed("[hymission] failed to hook CAnimatedDecorationGradient::renderState");
     decorationGradientOriginal = reinterpret_cast<DecorationGradientFn>(m_decorationGradientHook->m_original);
+
+    const auto attach = [&](const char* name, const char* signature, hooks::Lease*& hook, auto& original, auto thunk) {
+        const auto target = hooks::findSymbol(hooks::findFunctions(m_handle, name), signature, true);
+        if (!target)
+            return false;
+        hook = hooks::create(m_handle, target, hooks::target(thunk));
+        if (!hook || !hook->hook())
+            return false;
+        original = reinterpret_cast<std::remove_reference_t<decltype(original)>>(hook->m_original);
+        return true;
+    };
+    if (!attach("saveBufferForMirror", "Render::GL::CHyprOpenGLImpl::saveBufferForMirror(Render::CRenderContext&, Hyprutils::Math::CBox const&)",
+                m_saveOverviewMirrorHook, m_saveOverviewMirrorOriginal, &hkSaveOverviewMirror) ||
+        !attach("renderMonitor", "Screenshare::CScreenshareFrame::renderMonitor(Render::CRenderContext&)",
+                m_captureOverviewMonitorHook, m_captureOverviewMonitorOriginal, &hkCaptureOverviewMonitor))
+        return initFailed("[hymission] failed to attach overview screenshare protection");
 
     const auto activateOptionalHook = [&](hooks::Lease*& hook, auto& original, const char* label) {
         if (!hook)
@@ -11791,6 +11918,9 @@ void OverviewController::beginOpen(const PHLMONITOR& monitor, ScopeOverride requ
     if (!activateHooks())
         return;
 
+    if (!wasVisible)
+        m_overviewHasProtectedContent = false;
+
     setDamageTrackingOverride(true);
     restoreOverviewRenderState();
     clearPendingWindowGeometryRetry();
@@ -14756,8 +14886,10 @@ void OverviewController::refreshWorkspaceStripSnapshots() {
     }
 
     m_stripSnapshotsDirty = false;
-    for (auto& entry : m_state.stripEntries)
+    for (auto& entry : m_state.stripEntries) {
+        overviewHasProtectedContent(entry.monitor);
         renderWorkspaceStripSnapshot(entry);
+    }
 
     // Snapshots are produced outside a render pass; request a frame to present
     // them even when clients have stopped damaging their surfaces.

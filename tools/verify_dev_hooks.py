@@ -26,6 +26,8 @@ OVERVIEW = {
     'ShouldRenderWindowFn': ('Desktop::View::CWindowPresentation', 'visibleOn'),
     'EffectiveAlphaFn': ('Desktop::View::CWindowPresentation', 'renderPresentation'),
     'RendererDrawElementFn': ('Render::IHyprRenderer', 'draw'),
+    'SaveOverviewMirrorFn': ('Render::GL::CHyprOpenGLImpl', 'saveBufferForMirror'),
+    'CaptureOverviewMonitorFn': ('Screenshare::CScreenshareFrame', 'renderMonitor'),
     'RenderLayerFn': ('Render::IHyprRenderer', 'renderLayer'),
     'CustomShadowFn': ('Render::GL::CHyprGLRenderer', 'drawShadow'),
     'BorderDrawFn': ('CHyprBorderDecoration', 'draw'),
@@ -100,6 +102,8 @@ def main():
 #include <hyprland/src/input/trackpad/gestures/ScrollMoveGesture.hpp>
 #include <hyprland/src/animation/WorkspaceAnimationController.hpp>
 #include <hyprland/src/render/GLRenderer.hpp>
+#include <hyprland/src/render/OpenGL.hpp>
+#include <hyprland/src/screenshare/ScreenshareManager.hpp>
 #include <hyprland/src/render/ElementRenderer.hpp>
 #include <hyprland/src/render/decorations/CHyprBorderDecoration.hpp>
 #include <hyprland/src/render/decorations/CHyprDropShadowDecoration.hpp>

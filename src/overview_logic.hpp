@@ -224,6 +224,7 @@ struct WorkspaceSwipeProgress {
                                                                            bool rawRenderActive, bool groupedOverviewItem,
                                                                            bool collapsedOverviewItem);
 [[nodiscard]] bool                       shouldRefreshDraggedCompositeTexture(bool compositeCapture, bool textureAvailable);
+[[nodiscard]] bool                       overviewMirrorNeedsRedaction(bool wasProtected, bool copiedProtectedContent, bool replacedWholeMirror);
 [[nodiscard]] Rect                       floatingSegmentBarRect(const Rect& preview, std::size_t count, double height = 24.0,
                                                               double gap = 7.0, double minSegmentWidth = 56.0,
                                                               double maxSegmentWidth = 128.0, double horizontalInset = 8.0);
