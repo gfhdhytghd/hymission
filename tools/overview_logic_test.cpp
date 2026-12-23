@@ -395,6 +395,14 @@ int main() {
     ok &= expect(shouldRefreshDraggedCompositeTexture(true, false), "multi-surface drag should capture its first composited frame");
     ok &= expect(!shouldRefreshDraggedCompositeTexture(true, true), "multi-surface drag should keep its first composite rigid while moving");
     ok &= expect(!shouldRefreshDraggedCompositeTexture(false, false), "single-surface drag should not enter the composite capture path");
+
+    const bool protectedOverview = overviewMirrorNeedsRedaction(false, true, true);
+    ok &= expect(protectedOverview, "a mirror copy of a protected overview must redact the export");
+    ok &= expect(overviewMirrorNeedsRedaction(false, protectedOverview, false), "copying even part of a protected output to another mirror requires redaction");
+    const bool afterPartialDesktopRepaint = overviewMirrorNeedsRedaction(protectedOverview, false, false);
+    ok &= expect(afterPartialDesktopRepaint, "a partial desktop repaint must retain protection after the overview closes");
+    ok &= expect(!overviewMirrorNeedsRedaction(afterPartialDesktopRepaint, false, true), "a complete clean desktop repaint must resume normal capture");
+    ok &= expect(!overviewMirrorNeedsRedaction(false, false, false), "an unaffected output must stay shareable on partial repaints");
     {
         const Rect preview = {100, 100, 900, 500};
         const Rect labels = floatingSegmentBarRect(preview, 2);

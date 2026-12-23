@@ -26,6 +26,8 @@ OVERVIEW = {
     'ShouldRenderWindowFn': ('Desktop::View::CWindowPresentation', 'visibleOn'),
     'EffectiveAlphaFn': ('Desktop::View::CWindowPresentation', 'renderPresentation'),
     'RendererDrawElementFn': ('Render::IHyprRenderer', 'draw'),
+    'SaveOverviewMirrorFn': ('Render::GL::CHyprOpenGLImpl', 'saveBufferForMirror'),
+    'CaptureOverviewMonitorFn': ('Screenshare::CScreenshareFrame', 'renderMonitor'),
     'RenderLayerFn': ('Render::IHyprRenderer', 'renderLayer'),
     'CustomShadowFn': ('Render::GL::CHyprGLRenderer', 'drawShadow'),
     'BorderDrawFn': ('CHyprBorderDecoration', 'draw'),
@@ -105,6 +107,8 @@ def main():
 #include <hyprland/src/input/trackpad/gestures/ScrollMoveGesture.hpp>
 #include <hyprland/src/animation/WorkspaceAnimationController.hpp>
 #include <hyprland/src/render/GLRenderer.hpp>
+#include <hyprland/src/render/OpenGL.hpp>
+#include <hyprland/src/screenshare/ScreenshareManager.hpp>
 #include <hyprland/src/render/ElementRenderer.hpp>
 #include <hyprland/src/render/decorations/CHyprBorderDecoration.hpp>
 #include <hyprland/src/render/decorations/CHyprDropShadowDecoration.hpp>
@@ -161,7 +165,7 @@ struct Member<R (*)(This, Args...), Class> {
     audit = []
     pattern = r'(?:find|findFunction|hookFunction|attach)\s*\(\s*"([^"\n]+)"\s*,\s*(?:"([^"\n]+)"|std::vector<std::string>\{([^}]+)\})'
     # Guard each lookup group so the audit fails if extraction misses a site.
-    for filename, source_text, minimum in [('stage_controller.cpp', stage, 15), ('overview_controller.cpp', overview, 28), ('action_hooks.hpp', action, 4)]:
+    for filename, source_text, minimum in [('stage_controller.cpp', stage, 15), ('overview_controller.cpp', overview, 30), ('action_hooks.hpp', action, 4)]:
         matches = list(re.finditer(pattern, source_text))
         require_lookup_count(f'{filename} wrappers', len(matches), minimum)
         for match in matches:

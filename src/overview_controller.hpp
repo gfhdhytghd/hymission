@@ -141,6 +141,8 @@ class OverviewController {
     void                calculateUVForSurfaceHook(const PHLWINDOW& window, SP<CWLSurfaceResource> surface, const PHLMONITOR& monitor, bool main, const Vector2D& projSize,
                                                   const Vector2D& projSizeUnscaled, bool fixMisalignedFSV1);
     void                rendererDrawElementHook(void* rendererThisptr, WP<IPassElement> element, const CRegion& damage);
+    bool                saveOverviewMirrorHook(Render::GL::CHyprOpenGLImpl*, Render::CRenderContext&, const CBox&);
+    void                captureOverviewMonitorHook(Screenshare::CScreenshareFrame*, Render::CRenderContext&);
     void                renderLayerHook(Render::IHyprRenderer* rendererThisptr, PHLLS layer, PHLMONITOR monitor, const Time::steady_tp& now, bool popups, bool lockscreen, bool workspaceScene);
     std::optional<Actions::ActionResult> queueNativeFullscreenAction(std::function<Actions::ActionResult()> action);
     [[nodiscard]] SDispatchResult fullscreenDispatcherHook(std::string args);
@@ -541,6 +543,8 @@ class OverviewController {
     using ShouldRenderWindowFn = bool (*)(const Desktop::View::CWindowPresentation*, PHLMONITOR);
     using EffectiveAlphaFn = Render::SWindowRenderPresentation (*)(const Desktop::View::CWindowPresentation*, Render::eSceneMode);
     using RendererDrawElementFn = void (*)(void*, Render::CRenderContext&, WP<IPassElement>, const CRegion&);
+    using SaveOverviewMirrorFn = bool (*)(Render::GL::CHyprOpenGLImpl*, Render::CRenderContext&, const CBox&);
+    using CaptureOverviewMonitorFn = void (*)(Screenshare::CScreenshareFrame*, Render::CRenderContext&);
     using RenderLayerFn = void (*)(Render::IHyprRenderer*, Render::CRenderContext&, PHLLS, PHLMONITOR, const Time::steady_tp&, bool, bool, bool);
     using CustomShadowFn = void (*)(Render::GL::CHyprGLRenderer*, Render::CRenderContext&, const CBox&, Math::SCornerRadii, float, int, const Config::CGradientValueData&, float, const Render::SWindowRenderPresentation&);
     using BorderDrawFn = void (*)(void*, Render::CRenderContext&, PHLMONITOR, const float&, const Render::SWindowRenderPresentation&);
@@ -951,6 +955,15 @@ class OverviewController {
     hooks::Lease*            m_surfaceNeedsLiveBlurHook = nullptr;
     hooks::Lease*            m_surfaceNeedsPrecomputeBlurHook = nullptr;
     hooks::Lease*            m_shouldRenderWindowHook = nullptr;
+    hooks::Lease*            m_saveOverviewMirrorHook = nullptr;
+    hooks::Lease*            m_captureOverviewMonitorHook = nullptr;
+    SaveOverviewMirrorFn     m_saveOverviewMirrorOriginal = nullptr;
+    CaptureOverviewMonitorFn m_captureOverviewMonitorOriginal = nullptr;
+    bool                     m_overviewHasProtectedContent = false;
+    PHLMONITORREF             m_protectedOverviewRenderMonitor;
+    std::vector<PHLMONITORREF> m_protectedOverviewMirrors;
+    bool overviewHasProtectedContent(const PHLMONITOR& monitor);
+    bool mirrorHasProtectedOverview(const PHLMONITOR& monitor) const;
     hooks::Lease*            m_effectiveAlphaHook = nullptr;
     hooks::Lease*            m_decorationGradientHook = nullptr;
     hooks::Lease*            m_rendererDrawElementHook = nullptr;
