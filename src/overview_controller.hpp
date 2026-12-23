@@ -55,6 +55,9 @@
 namespace EventLoop {
     class CEventLoopTimer;
 }
+namespace Render::GL {
+    class CHyprGLRenderer;
+}
 struct wl_event_source;
 
 namespace hymission {
@@ -132,7 +135,7 @@ class OverviewController {
     bool                shouldRenderWindowHook(const Desktop::View::CWindowPresentation* presentation, const PHLMONITOR& monitor);
     Render::SWindowRenderPresentation effectiveAlphaHook(const Desktop::View::CWindowPresentation* presentation, Render::eSceneMode mode);
     void                borderDrawHook(void* borderDecorationThisptr, const PHLMONITOR& monitor, const float& alpha, const Render::SWindowRenderPresentation& presentation);
-    void                customShadowHook(void*, const CBox&, Math::SCornerRadii, float, int, const Config::CGradientValueData&, float, const Render::SWindowRenderPresentation&);
+    void                customShadowHook(Render::GL::CHyprGLRenderer*, const CBox&, Math::SCornerRadii, float, int, const Config::CGradientValueData&, float, const Render::SWindowRenderPresentation&);
     void                shadowDrawHook(void* shadowDecorationThisptr, const PHLMONITOR& monitor, const float& alpha, const Render::SWindowRenderPresentation& presentation);
     void                groupBarDrawHook(void* groupBarDecorationThisptr, const PHLMONITOR& monitor, const float& alpha, const Render::SWindowRenderPresentation& presentation);
     void                calculateUVForSurfaceHook(const PHLWINDOW& window, SP<CWLSurfaceResource> surface, const PHLMONITOR& monitor, bool main, const Vector2D& projSize,
@@ -140,7 +143,7 @@ class OverviewController {
     void                rendererDrawElementHook(void* rendererThisptr, WP<IPassElement> element, const CRegion& damage);
     bool                saveOverviewMirrorHook(Render::GL::CHyprOpenGLImpl*, Render::CRenderContext&, const CBox&);
     void                captureOverviewMonitorHook(Screenshare::CScreenshareFrame*, Render::CRenderContext&);
-    void                renderLayerHook(void* rendererThisptr, PHLLS layer, PHLMONITOR monitor, const Time::steady_tp& now, bool popups, bool lockscreen, bool workspaceScene);
+    void                renderLayerHook(Render::IHyprRenderer* rendererThisptr, PHLLS layer, PHLMONITOR monitor, const Time::steady_tp& now, bool popups, bool lockscreen, bool workspaceScene);
     std::optional<Actions::ActionResult> queueNativeFullscreenAction(std::function<Actions::ActionResult()> action);
     [[nodiscard]] SDispatchResult fullscreenDispatcherHook(std::string args);
     [[nodiscard]] SDispatchResult fullscreenStateDispatcherHook(std::string args);
@@ -542,8 +545,8 @@ class OverviewController {
     using RendererDrawElementFn = void (*)(void*, Render::CRenderContext&, WP<IPassElement>, const CRegion&);
     using SaveOverviewMirrorFn = bool (*)(Render::GL::CHyprOpenGLImpl*, Render::CRenderContext&, const CBox&);
     using CaptureOverviewMonitorFn = void (*)(Screenshare::CScreenshareFrame*, Render::CRenderContext&);
-    using RenderLayerFn = void (*)(void*, Render::CRenderContext&, PHLLS, PHLMONITOR, const Time::steady_tp&, bool, bool, bool);
-    using CustomShadowFn = void (*)(void*, Render::CRenderContext&, const CBox&, Math::SCornerRadii, float, int, const Config::CGradientValueData&, float, const Render::SWindowRenderPresentation&);
+    using RenderLayerFn = void (*)(Render::IHyprRenderer*, Render::CRenderContext&, PHLLS, PHLMONITOR, const Time::steady_tp&, bool, bool, bool);
+    using CustomShadowFn = void (*)(Render::GL::CHyprGLRenderer*, Render::CRenderContext&, const CBox&, Math::SCornerRadii, float, int, const Config::CGradientValueData&, float, const Render::SWindowRenderPresentation&);
     using BorderDrawFn = void (*)(void*, Render::CRenderContext&, PHLMONITOR, const float&, const Render::SWindowRenderPresentation&);
     using CalculateUVForSurfaceFn = void (*)(void*, Render::CRenderContext&, PHLWINDOW, SP<CWLSurfaceResource>, PHLMONITOR, bool, const Vector2D&, const Vector2D&, bool);
     using DispatcherHandler = std::function<SDispatchResult(std::string)>;
@@ -1097,6 +1100,7 @@ class OverviewController {
     std::unordered_set<uint32_t> m_consumedMouseButtons;
     bool                     m_closeButtonPressLatched = false; // swallow release after close-button click
     bool                     m_groupLabelPressLatched = false;
+    void                     releaseCloseCursorOverride();
     bool                     m_closeCursorOverride = false;     // forcing the "pointer" cursor while hover
     std::optional<std::size_t> m_pressedStripIndex;
     std::optional<std::size_t>   m_pressedWindowIndex;

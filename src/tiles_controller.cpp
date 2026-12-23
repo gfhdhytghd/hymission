@@ -887,6 +887,7 @@ struct TilesController::Impl {
     }
     static_assert(std::is_same_v<decltype(&typed), decltype(static_cast<Action (*)(PHLWORKSPACE, bool)>(&Actions::changeWorkspace))>);
     static Action typedCurrent(PHLWORKSPACE ws) { return self->route(std::move(ws), true); }
+    static_assert(std::is_same_v<decltype(&typedCurrent), decltype(static_cast<Action (*)(PHLWORKSPACE)>(&Actions::changeWorkspaceOnCurrentMonitor))>);
     static Action actionString(const std::string& selector, bool current) {
         auto mon = Desktop::focusState()->monitor();
         if (!self->active(mon) || locked() || self->applying || (self->overview && self->overview())) {
@@ -912,6 +913,7 @@ struct TilesController::Impl {
     }
     static_assert(std::is_same_v<decltype(&stringAction), decltype(static_cast<Action (*)(const std::string&, bool)>(&Actions::changeWorkspace))>);
     static Action stringCurrent(const std::string& s) { return actionString(s, true); }
+    static_assert(std::is_same_v<decltype(&stringCurrent), decltype(static_cast<Action (*)(const std::string&)>(&Actions::changeWorkspaceOnCurrentMonitor))>);
     std::vector<WorkspaceKey> owned(Output& o, tiles::Id id) const {
         std::vector<WorkspaceKey> named, numbered;
         const auto mon=o.monitor.lock();
@@ -1002,6 +1004,7 @@ struct TilesController::Impl {
         }
         return reinterpret_cast<decltype(&direction)>(directionHook->m_original)(dir);
     }
+    static_assert(std::is_same_v<decltype(&direction), decltype(&Actions::moveFocus)>);
     static Action moveDirection(Math::eDirection dir, std::optional<PHLWINDOW> window) {
         const auto w = window.value_or(Desktop::focusState()->window());
         const auto mon = w ? w->m_monitor.lock() : nullptr;
@@ -1013,6 +1016,7 @@ struct TilesController::Impl {
         }
         return reinterpret_cast<decltype(&moveDirection)>(moveHook->m_original)(dir, window);
     }
+    static_assert(std::is_same_v<decltype(&moveDirection), decltype(&Actions::moveInDirection)>);
     static void placement(const State::Workspace::CPlacementController* p, PHLWORKSPACE ws, PHLMONITOR mon, bool noWarp, bool carryFocus, bool replace) {
         if (!ws || !mon || self->applying || locked() || ws->type() == Workspace::eWorkspaceType::SPECIAL) {
             reinterpret_cast<decltype(&placement)>(placementHook->m_original)(p, ws, mon, noWarp, carryFocus, replace); return;

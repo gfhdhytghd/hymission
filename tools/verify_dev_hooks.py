@@ -67,6 +67,11 @@ def aliases(text):
     return dict(re.findall(r'using\s+(\w+Fn)\s*=\s*([^;]+);', text))
 
 
+def require_lookup_count(source, count, minimum):
+    if count < minimum:
+        raise RuntimeError(f'{source}: expected at least {minimum} lookups, extracted {count}')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--build-dir', type=Path, required=True)
@@ -158,9 +163,12 @@ struct Member<R (*)(This, Args...), Class> {
     demangled = subprocess.check_output(['c++filt'], input='\n'.join(raw), text=True).splitlines()
     symbols = list(zip(raw, demangled))
     audit = []
-    pattern = r'(?:find|findFunction|hookFunction|attach)\(\s*"([^"\n]+)",\s*(?:"([^"\n]+)"|std::vector<std::string>\{([^}]+)\})'
-    for filename, source_text in [('stage_controller.cpp', stage), ('overview_controller.cpp', overview), ('action_hooks.hpp', action)]:
-        for match in re.finditer(pattern, source_text):
+    pattern = r'(?:find|findFunction|hookFunction|attach)\s*\(\s*"([^"\n]+)"\s*,\s*(?:"([^"\n]+)"|std::vector<std::string>\{([^}]+)\})'
+    # Guard each lookup group so the audit fails if extraction misses a site.
+    for filename, source_text, minimum in [('stage_controller.cpp', stage, 15), ('overview_controller.cpp', overview, 30), ('action_hooks.hpp', action, 4)]:
+        matches = list(re.finditer(pattern, source_text))
+        require_lookup_count(f'{filename} wrappers', len(matches), minimum)
+        for match in matches:
             needles = [match[2]] if match[2] else re.findall(r'"([^"]+)"', match[3])
             selected = []
             for needle in needles:
@@ -172,10 +180,12 @@ struct Member<R (*)(This, Args...), Class> {
             audit.append({'file': filename, 'search': match[1], 'filter': needle, 'mangled': selected[0][0], 'signature': selected[0][1], 'count': 1})
     # Direct broker lookups also include the optional Stage blur hook and the
     # native fixture hooks. They do not pass through the wrappers above.
-    direct_pattern = r'findSymbol\(\s*(?:hooks::findFunctions|HyprlandAPI::findFunctionsByName)\(\s*\w+,\s*"([^"\n]+)"\s*\),\s*(?:"([^"\n]+)"|(\w+))\s*,\s*true\s*\)'
+    direct_pattern = r'findSymbol\s*\(\s*(?:hooks::findFunctions|HyprlandAPI::findFunctionsByName)\s*\(\s*\w+\s*,\s*"([^"\n]+)"\s*\)\s*,\s*(?:"([^"\n]+)"|(\w+))\s*,\s*true\s*\)'
     fixture = (ROOT / 'tools/tiles_native_test_plugin.cpp').read_text()
-    for filename, source_text in [('stage_controller.cpp', stage), ('tiles_native_test_plugin.cpp', fixture)]:
-        for match in re.finditer(direct_pattern, source_text):
+    for filename, source_text, minimum in [('stage_controller.cpp', stage, 2), ('tiles_native_test_plugin.cpp', fixture, 2)]:
+        matches = list(re.finditer(direct_pattern, source_text))
+        require_lookup_count(f'{filename} direct lookups', len(matches), minimum)
+        for match in matches:
             needle = match[2]
             if not needle:
                 constant = re.search(r'constexpr\s+auto\s+' + re.escape(match[3]) + r'\s*=\s*"([^"\n]+)"', source_text)
@@ -186,26 +196,28 @@ struct Member<R (*)(This, Args...), Class> {
             if len(selected) != 1:
                 raise RuntimeError(f'{filename}: {match[1]} {needle}: expected one target, found {len(selected)}')
             audit.append({'file': filename, 'search': match[1], 'filter': needle, 'mangled': selected[0][0], 'signature': selected[0][1], 'count': 1})
-    (build / 'hook-audit.json').write_text(json.dumps(audit, indent=2) + '\n')
-    print(f'PASS: {len(audit)} lookups, {len(set(row["mangled"] for row in audit))} unique exported targets; each resolves exactly once')
     # Tiles attaches only to an exact demangled signature and disables itself
     # otherwise; check every one against the binary so a native signature
     # change is found before it silently turns tiles off.
     exact = {}
     for _, name in symbols:
         exact[name] = exact.get(name, 0) + 1
-    tiles = re.findall(r'return "([^"]+)";', (ROOT / 'src/tiles_symbols.hpp').read_text())
+    tiles = re.findall(r'\breturn\s+"([^"]+)"\s*;', (ROOT / 'src/tiles_symbols.hpp').read_text())
+    require_lookup_count('tiles_symbols.hpp', len(tiles), 41)
     missing = [sig for sig in tiles if exact.get(sig, 0) != 1]
     if missing:
         raise RuntimeError('tiles_symbols.hpp: expected exactly one exported target for:\n  ' + '\n  '.join(missing))
-    print(f'PASS: {len(tiles)} exact tiles symbols resolve exactly once')
     # This real mangled name forces the failed-dlsym regression path. Synthetic
     # mangled names in the broker unit test deliberately have no native target.
     shim = (ROOT / 'tools/tiles_symbol_lookup_test_shim.c').read_text()
-    mangled = re.findall(r'strcmp\(symbol,"(_Z[^"\n]+)"\)', shim)
+    mangled = re.findall(r'\bstrcmp\s*\(\s*symbol\s*,\s*"(_Z[^"\n]+)"\s*\)', shim)
+    require_lookup_count('tiles_symbol_lookup_test_shim.c', len(mangled), 1)
     for name in mangled:
         if raw.count(name) != 1:
             raise RuntimeError(f'tiles_symbol_lookup_test_shim.c: expected one exported target for {name}')
+    (build / 'hook-audit.json').write_text(json.dumps(audit, indent=2) + '\n')
+    print(f'PASS: {len(audit)} lookups, {len(set(row["mangled"] for row in audit))} unique exported targets; each resolves exactly once')
+    print(f'PASS: {len(tiles)} exact tiles symbols resolve exactly once')
     print(f'PASS: {len(mangled)} mangled fixture symbols resolve exactly once')
 
 
