@@ -23,7 +23,7 @@ OVERVIEW = {
     'SurfaceVisibleRegionFn': ('CSurfacePassElement', 'visibleRegion'),
     'SurfaceDrawFn': ('IPassElement', 'draw'),
     'SurfaceBlurNeedsFn': ('CSurfacePassElement', 'needsLiveBlur'),
-    'ShouldRenderWindowFn': ('Render::IHyprRenderer', 'shouldRenderWindow'),
+    'ShouldRenderWindowFn': ('Desktop::View::CWindowPresentation', 'visibleOn'),
     'EffectiveAlphaFn': ('Desktop::View::CWindowPresentation', 'renderPresentation'),
     'RendererDrawElementFn': ('Render::IHyprRenderer', 'draw'),
     'RenderLayerFn': ('Render::IHyprRenderer', 'renderLayer'),
@@ -132,8 +132,8 @@ struct Member<R (*)(This, Args...), Class> {
         generated += f'static_assert(std::is_member_function_pointer_v<decltype(static_cast<Member<Overview::BorderDrawFn, {cls}>::Type>(&{cls}::draw))>);\n'
     generated += 'static_assert(std::is_member_function_pointer_v<decltype(static_cast<Member<Overview::SurfaceBlurNeedsFn, CSurfacePassElement>::Type>(&CSurfacePassElement::needsPrecomputeBlur))>);\n'
     for name, method in [('FullscreenFn', 'fullscreenWindow'), ('FullscreenStateFn', 'fullscreenWindow'), ('WorkspaceFn', 'changeWorkspace'), ('WorkspaceOnMonitorFn', 'changeWorkspaceOnCurrentMonitor')]:
-        generated += f'using Action{name} = {aa[name].replace("Result", "Config::Actions::ActionResult")};\n'
-        generated += f'static_assert(std::is_same_v<Action{name}, decltype(static_cast<Action{name}>(&Config::Actions::{method}))>);\n'
+        generated += f'using Action{name} = {aa[name].replace("Result", "Actions::ActionResult")};\n'
+        generated += f'static_assert(std::is_same_v<Action{name}, decltype(static_cast<Action{name}>(&Actions::{method}))>);\n'
     generated += 'using GradientFn = CAnimatedDecorationGradient::SRenderState (CAnimatedDecorationGradient::*)() const;\nstatic_assert(std::is_same_v<GradientFn, decltype(&CAnimatedDecorationGradient::renderState)>);\n'
     source = build / 'hook-abi-check.cpp'
     source.write_text(generated)
@@ -166,6 +166,22 @@ struct Member<R (*)(This, Args...), Class> {
             if len(selected) != 1:
                 raise RuntimeError(f'{filename}: {match[1]} {needles}: expected one target, found {len(selected)}')
             audit.append({'file': filename, 'search': match[1], 'filter': needle, 'mangled': selected[0][0], 'signature': selected[0][1], 'count': 1})
+    # Direct broker lookups also include the optional Stage blur hook and the
+    # native fixture hooks. They do not pass through the wrappers above.
+    direct_pattern = r'findSymbol\(\s*(?:hooks::findFunctions|HyprlandAPI::findFunctionsByName)\(\s*\w+,\s*"([^"\n]+)"\s*\),\s*(?:"([^"\n]+)"|(\w+))\s*,\s*true\s*\)'
+    fixture = (ROOT / 'tools/tiles_native_test_plugin.cpp').read_text()
+    for filename, source_text in [('stage_controller.cpp', stage), ('tiles_native_test_plugin.cpp', fixture)]:
+        for match in re.finditer(direct_pattern, source_text):
+            needle = match[2]
+            if not needle:
+                constant = re.search(r'constexpr\s+auto\s+' + re.escape(match[3]) + r'\s*=\s*"([^"\n]+)"', source_text)
+                if not constant:
+                    raise RuntimeError(f'{filename}: cannot resolve signature constant {match[3]}')
+                needle = constant[1]
+            selected = [(raw, name) for raw, name in symbols if match[1] in raw and name == needle]
+            if len(selected) != 1:
+                raise RuntimeError(f'{filename}: {match[1]} {needle}: expected one target, found {len(selected)}')
+            audit.append({'file': filename, 'search': match[1], 'filter': needle, 'mangled': selected[0][0], 'signature': selected[0][1], 'count': 1})
     (build / 'hook-audit.json').write_text(json.dumps(audit, indent=2) + '\n')
     print(f'PASS: {len(audit)} lookups, {len(set(row["mangled"] for row in audit))} unique exported targets; each resolves exactly once')
     # Tiles attaches only to an exact demangled signature and disables itself
@@ -179,6 +195,14 @@ struct Member<R (*)(This, Args...), Class> {
     if missing:
         raise RuntimeError('tiles_symbols.hpp: expected exactly one exported target for:\n  ' + '\n  '.join(missing))
     print(f'PASS: {len(tiles)} exact tiles symbols resolve exactly once')
+    # This real mangled name forces the failed-dlsym regression path. Synthetic
+    # mangled names in the broker unit test deliberately have no native target.
+    shim = (ROOT / 'tools/tiles_symbol_lookup_test_shim.c').read_text()
+    mangled = re.findall(r'strcmp\(symbol,"(_Z[^"\n]+)"\)', shim)
+    for name in mangled:
+        if raw.count(name) != 1:
+            raise RuntimeError(f'tiles_symbol_lookup_test_shim.c: expected one exported target for {name}')
+    print(f'PASS: {len(mangled)} mangled fixture symbols resolve exactly once')
 
 
 if __name__ == '__main__':

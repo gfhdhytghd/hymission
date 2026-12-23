@@ -44,7 +44,9 @@
 
 // Overview keeps forced focus until the next input event. refocusForced()
 // clears it immediately, and there is no public API for a persistent target.
+// visibleOn now owns the native visibility check; recover its owning window.
 #define private public
+#include <hyprland/src/desktop/view/window/WindowPresentation.hpp>
 #include <hyprland/src/input/InputManager.hpp>
 #undef private
 #include "overview_controller.hpp"
@@ -74,6 +76,7 @@
 #include <hyprland/src/config/shared/animation/AnimationTree.hpp>
 #include <hyprland/src/config/shared/workspace/WorkspaceRuleManager.hpp>
 #include <hyprland/src/debug/log/Logger.hpp>
+#include <hyprland/src/output/Damage.hpp>
 #include <hyprland/src/output/Monitor.hpp>
 #include <hyprland/src/helpers/MiscFunctions.hpp>
 #include <hyprland/src/helpers/math/Math.hpp>
@@ -84,7 +87,7 @@
 #include <hyprland/src/pointer/PointerManager.hpp>
 #include <hyprland/src/pointer/cursor/CursorManager.hpp>
 #include <hyprland/src/keybinds/Resolver.hpp>
-#include <hyprland/src/config/shared/actions/ConfigActions.hpp>
+#include <hyprland/src/actions/Actions.hpp>
 #include <hyprland/src/seat/SeatManager.hpp>
 #include <hyprland/src/sessionLock/SessionLockManager.hpp>
 #include <hyprland/src/ipc/s2/S2.hpp>
@@ -2292,11 +2295,11 @@ bool hkSurfaceNeedsPrecomputeBlur(void* surfacePassThisptr, Render::CRenderConte
     return g_controller->surfaceNeedsPrecomputeBlurHook(surfacePassThisptr);
 }
 
-bool hkShouldRenderWindow(void*, PHLWINDOW window, PHLMONITOR monitor) {
+bool hkShouldRenderWindow(const Desktop::View::CWindowPresentation* presentation, PHLMONITOR monitor) {
     if (!g_controller)
         return false;
 
-    return g_controller->shouldRenderWindowHook(window, monitor);
+    return g_controller->shouldRenderWindowHook(presentation, monitor);
 }
 
 Render::SWindowRenderPresentation hkEffectiveAlpha(const Desktop::View::CWindowPresentation* presentation, Render::eSceneMode mode) {
@@ -4262,9 +4265,11 @@ void OverviewController::handleMonitorChange(PHLMONITOR monitor) {
         rebuildVisibleState();
 }
 
-bool OverviewController::shouldRenderWindowHook(const PHLWINDOW& window, const PHLMONITOR& monitor) {
+bool OverviewController::shouldRenderWindowHook(const Desktop::View::CWindowPresentation* presentation, const PHLMONITOR& monitor) {
     if (!m_shouldRenderWindowOriginal)
         return false;
+
+    const auto window = presentation->m_window.m_self.lock();
 
     // Native visibility also admits workspaces whose animations are still
     // settling. They were forced visible for all-workspace previews, but must
@@ -4279,13 +4284,13 @@ bool OverviewController::shouldRenderWindowHook(const PHLWINDOW& window, const P
         return false;
 
     if (nativeWindowRenderActive())
-        return m_shouldRenderWindowOriginal(Render::renderer().get(), window, monitor);
+        return m_shouldRenderWindowOriginal(presentation, monitor);
 
     // Hyprland emits window.close while the window is still mapped, then asks
-    // shouldRenderWindow() while capturing its native close-animation snapshot.
+    // visibleOn() while capturing its native close-animation snapshot.
     // Never let drag/drop suppression or overview forcing affect that snapshot.
     if (isWindowClosePending(window))
-        return m_shouldRenderWindowOriginal(Render::renderer().get(), window, monitor);
+        return m_shouldRenderWindowOriginal(presentation, monitor);
 
     // A collapsed group has one overview item even while Hyprland is changing
     // its real current member. Keep every sibling except the item binding out
@@ -4339,7 +4344,7 @@ bool OverviewController::shouldRenderWindowHook(const PHLWINDOW& window, const P
         return false;
     }
 
-    return m_shouldRenderWindowOriginal(Render::renderer().get(), window, monitor);
+    return m_shouldRenderWindowOriginal(presentation, monitor);
 }
 
 Render::SWindowRenderPresentation OverviewController::effectiveAlphaHook(const Desktop::View::CWindowPresentation* presentation, Render::eSceneMode mode) {
@@ -7898,6 +7903,7 @@ bool OverviewController::installHooks() {
     static_assert(std::is_same_v<SurfaceDrawFn, decltype(&hkSurfaceDraw)>);
     static_assert(std::is_same_v<SurfaceBlurNeedsFn, decltype(&hkSurfaceNeedsLiveBlur)>);
     static_assert(std::is_same_v<ShouldRenderWindowFn, decltype(&hkShouldRenderWindow)>);
+    HYMISSION_NATIVE_HOOK_ABI(ShouldRenderWindowFn, Desktop::View::CWindowPresentation, Desktop::View::CWindowPresentation, visibleOn);
     static_assert(std::is_same_v<EffectiveAlphaFn, decltype(&hkEffectiveAlpha)>);
     static_assert(std::is_same_v<RendererDrawElementFn, decltype(&hkRendererDrawElement)>);
     static_assert(std::is_same_v<RenderLayerFn, decltype(&hkRenderLayer)>);
@@ -7921,7 +7927,7 @@ bool OverviewController::installHooks() {
     static_assert(std::is_same_v<BorderDrawFn, decltype(&hkGroupBarDraw)>);
     static_assert(std::is_same_v<SurfaceBlurNeedsFn, decltype(&hkSurfaceNeedsPrecomputeBlur)>);
     if (!actionHooks::install(m_handle, this))
-        return initFailed("[hymission] failed to hook Config::Actions fullscreen/workspace functions");
+        return initFailed("[hymission] failed to hook Actions fullscreen/workspace functions");
     if (!hookFunction("renderState", "CAnimatedDecorationGradient::renderState() const", m_decorationGradientHook,
                       hooks::target(&hookDecorationGradient)) || !m_decorationGradientHook->hook())
         return initFailed("[hymission] failed to hook CAnimatedDecorationGradient::renderState");
@@ -7947,13 +7953,9 @@ bool OverviewController::installHooks() {
         original = reinterpret_cast<OriginalT>(hook->m_original);
     };
 
-    if (!hookFunction("shouldRenderWindow",
-                      std::vector<std::string>{
-                          "Render::IHyprRenderer::shouldRenderWindow(Hyprutils::Memory::CSharedPointer<Desktop::View::CWindow>, Hyprutils::Memory::CSharedPointer<Monitor::CMonitor>)",
-                          "IHyprRenderer::shouldRenderWindow(Hyprutils::Memory::CSharedPointer<Desktop::View::CWindow>, Hyprutils::Memory::CSharedPointer<CMonitor>)",
-                          "CHyprRenderer::shouldRenderWindow(Hyprutils::Memory::CSharedPointer<Desktop::View::CWindow>, Hyprutils::Memory::CSharedPointer<CMonitor>)"},
+    if (!hookFunction("visibleOn", "Desktop::View::CWindowPresentation::visibleOn(Hyprutils::Memory::CSharedPointer<Monitor::CMonitor>) const",
                       m_shouldRenderWindowHook, hooks::target(&hkShouldRenderWindow))) {
-        return initFailed("[hymission] failed to hook shouldRenderWindow(window, monitor)");
+        return initFailed("[hymission] failed to hook CWindowPresentation::visibleOn(monitor)");
     }
 
     if (!hookFunction("renderPresentation", "Desktop::View::CWindowPresentation::renderPresentation(Render::eSceneMode) const", m_effectiveAlphaHook,
@@ -8432,7 +8434,7 @@ bool OverviewController::windowMatchesOverviewScope(const PHLWINDOW& window, con
     if (static_cast<bool>(window->m_state & Desktop::View::WINDOW_STATE_PINNED)) {
         if (window->onSpecialWorkspace())
             return false;
-        return std::ranges::any_of(state.participatingMonitors, [&](const PHLMONITOR& monitor) { return monitor && window->presentation().visibleOnMonitor(monitor); });
+        return std::ranges::any_of(state.participatingMonitors, [&](const PHLMONITOR& monitor) { return monitor && window->presentation().intersectsMonitor(monitor); });
     }
 
     if (!window->m_workspace)
@@ -8520,7 +8522,7 @@ std::string OverviewController::collectionSummary(const PHLMONITOR& monitor) con
 
         if (static_cast<bool>(window->m_state & Desktop::View::WINDOW_STATE_PINNED)) {
             const bool visibleOnAnyMonitor =
-                std::ranges::any_of(participatingMonitors, [&](const PHLMONITOR& candidate) { return candidate && window->presentation().visibleOnMonitor(candidate); });
+                std::ranges::any_of(participatingMonitors, [&](const PHLMONITOR& candidate) { return candidate && window->presentation().intersectsMonitor(candidate); });
             if (window->onSpecialWorkspace() || !visibleOnAnyMonitor) {
                 ++workspaceMismatch;
                 continue;
@@ -8863,7 +8865,7 @@ PHLMONITOR OverviewController::preferredMonitorForWindow(const PHLWINDOW& window
 
     if (static_cast<bool>(window->m_state & Desktop::View::WINDOW_STATE_PINNED)) {
         for (const auto& monitor : state.participatingMonitors) {
-            if (monitor && window->presentation().visibleOnMonitor(monitor))
+            if (monitor && window->presentation().intersectsMonitor(monitor))
                 return monitor;
         }
     }
@@ -11555,17 +11557,17 @@ void OverviewController::queuePostCloseDispatcher(PostCloseDispatcher dispatcher
     m_postCloseDispatcherArgs = std::move(args);
 }
 
-std::optional<Config::Actions::ActionResult> OverviewController::queueNativeFullscreenAction(std::function<Config::Actions::ActionResult()> action) {
+std::optional<Actions::ActionResult> OverviewController::queueNativeFullscreenAction(std::function<Actions::ActionResult()> action) {
     if (sessionLocked() || !isVisible())
         return std::nullopt;
     if (m_state.phase == Phase::Closing || m_state.phase == Phase::ClosingSettle)
-        return Config::Actions::ActionResult{};
+        return Actions::ActionResult{};
     if (!selectedWindow())
-        return Config::Actions::actionError("no selected window in overview");
+        return Actions::actionError("no selected window in overview");
     clearPostCloseDispatcher();
     m_postCloseNativeAction = std::move(action);
     beginClose(CloseMode::ActivateSelection);
-    return Config::Actions::ActionResult{};
+    return Actions::ActionResult{};
 }
 
 SDispatchResult OverviewController::runHookedDispatcher(PostCloseDispatcher dispatcher, std::string args) {
@@ -12378,11 +12380,11 @@ void OverviewController::deactivate() {
     for (const auto& ownedMonitor : ownedMonitors) {
         if (!ownedMonitor->enabled())
             continue;
-        Render::renderer()->damageMonitor(ownedMonitor);
+        Monitor::Damage::monitor(ownedMonitor);
         ownedMonitor->scheduleFrame();
     }
     if (monitor && monitor->enabled()) {
-        Render::renderer()->damageMonitor(monitor);
+        Monitor::Damage::monitor(monitor);
         monitor->scheduleFrame();
     }
 
@@ -12437,7 +12439,7 @@ void OverviewController::damageOwnedMonitors() const {
     for (const auto& monitor : ownedMonitors()) {
         if (!monitor->enabled())
             continue;
-        Render::renderer()->damageMonitor(monitor);
+        Monitor::Damage::monitor(monitor);
         monitor->scheduleFrame();
     }
 }
@@ -14873,7 +14875,7 @@ void OverviewController::renderWorkspaceStrip() const {
                                          static_cast<double>(std::chrono::duration_cast<std::chrono::microseconds>(STRIP_DRAG_DIM_DURATION).count()));
             dragDim = raw * raw * (3.0 - 2.0 * raw);
             if (raw < 1.0)
-                Render::renderer()->damageMonitor(renderMonitor);
+                Monitor::Damage::monitor(renderMonitor);
         } else if (dropAffected) {
             const double raw = dropAnimationProgress();
             const double restored = raw * raw * (3.0 - 2.0 * raw);
@@ -14907,7 +14909,7 @@ void OverviewController::renderWorkspaceStrip() const {
                     Render::GL::gl()->renderTexture(renderContext(), entry.snapshot->previousFramebuffer->getTexture(), toBox(thumbRender),
                                                  {.a = static_cast<float>(std::clamp(progress * (1.0 - transition), 0.0, 1.0)), .allowCustomUV=entry.tileId!=0, .primarySurfaceUVTopLeft=cropTL, .primarySurfaceUVBottomRight=cropBR});
                     if (transitionAnimating)
-                        Render::renderer()->damageMonitor(renderMonitor);
+                        Monitor::Damage::monitor(renderMonitor);
                 }
                 Render::GL::gl()->renderTexture(renderContext(), entry.snapshot->framebuffer->getTexture(), toBox(thumbRender),
                                              {.a = static_cast<float>(std::clamp(progress * transition, 0.0, 1.0)), .allowCustomUV=entry.tileId!=0, .primarySurfaceUVTopLeft=cropTL, .primarySurfaceUVBottomRight=cropBR});

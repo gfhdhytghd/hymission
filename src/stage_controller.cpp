@@ -55,6 +55,7 @@
 
 #include <hyprland/src/eventLoop/EventLoopManager.hpp>
 #include <hyprland/src/fullscreen/FullscreenController.hpp>
+#include <hyprland/src/output/Damage.hpp>
 #include <hyprland/src/output/Monitor.hpp>
 #include <hyprland/src/render/OpenGL.hpp>
 #include <hyprland/src/render/Renderer.hpp>
@@ -1093,7 +1094,7 @@ void StageController::Impl::clearSwipe() {
     swipe.reset();
     if (auto* tiles=TilesController::get()) tiles->release(TilesController::Owner::Swipe);
     if (monitor)
-        Render::renderer()->damageMonitor(monitor);
+        Monitor::Damage::monitor(monitor);
 }
 
 void StageController::Impl::prepareSwipe(const PHLWORKSPACE& target) {
@@ -1229,7 +1230,7 @@ void StageController::Impl::updateSwipe(double delta) {
     }
     if (std::abs(native->m_delta) < 0.001) {
         swipe->progress = 0;
-        Render::renderer()->damageMonitor(monitor);
+        Monitor::Damage::monitor(monitor);
         return;
     }
     const bool left = native->m_delta < 0;
@@ -1252,7 +1253,7 @@ void StageController::Impl::updateSwipe(double delta) {
         if (!swipe->prepared || swipe->target != target || swipe->visual.active != id)
             prepareSwipe(target);
         swipe->progress = std::clamp(std::abs(native->m_delta) / distance, 0.0, 1.0);
-        Render::renderer()->damageMonitor(monitor);
+        Monitor::Damage::monitor(monitor);
     } else {
         swipe->target.reset();
         swipe->prepared = false;
@@ -1374,7 +1375,7 @@ void StageController::Impl::endSwipe() {
 
 void StageController::Impl::damage(const Screen& screen) {
     if (const auto monitor = screen.monitor.lock(); monitor && Render::renderer())
-        Render::renderer()->damageMonitor(monitor);
+        Monitor::Damage::monitor(monitor);
 }
 
 bool StageController::Impl::installHooks() {
@@ -2191,7 +2192,7 @@ void StageController::Impl::motion() {
                 if (p >= 1)
                     clearSwipe();
             }
-            Render::renderer()->damageMonitor(monitor);
+            Monitor::Damage::monitor(monitor);
             again = swipe.has_value();
         }
     }
@@ -2343,7 +2344,7 @@ void StageController::Impl::pointer() {
         if (!tiles || !tiles->updateTransfer(hoveredScreen?tileDragOrigin.middle():point)) {
             tileDragPending=false; tileDragWorkspace.reset(); tileDragClicked.reset();
         } else {
-            if (auto mon=tileDragMonitor.lock()) Render::renderer()->damageMonitor(mon);
+            if (auto mon=tileDragMonitor.lock()) Monitor::Damage::monitor(mon);
             armMotion();
         }
         return;
@@ -2413,9 +2414,9 @@ void StageController::Impl::clearDragHover() {
     if (!dragHover)
         return;
     if (const auto monitor = dragHover->monitor.lock())
-        Render::renderer()->damageMonitor(monitor);
+        Monitor::Damage::monitor(monitor);
     if (const auto window = dragHover->window.lock(); window && window->m_monitor)
-        Render::renderer()->damageMonitor(window->m_monitor.lock());
+        Monitor::Damage::monitor(window->m_monitor.lock());
     dragHover.reset();
 }
 
@@ -2479,7 +2480,7 @@ void StageController::Impl::updateDragHover() {
                 dragHover->edgeTransfer = !tiled;
             }
             if (const auto oldMonitor = dragHover->monitor.lock())
-                Render::renderer()->damageMonitor(oldMonitor);
+                Monitor::Damage::monitor(oldMonitor);
             dragHover->monitor = window->m_monitor;
             dragHover->toViewport = desktopViewport(*nativeScreen);
             dragHover->to = setting("stage_window_decorations", 0) ? window->getFullWindowBoundingBox() :
@@ -2528,9 +2529,9 @@ void StageController::Impl::updateDragHover() {
     } else
         dragHover->to = target;
     dragHover->toViewport = onDesktop ? desktopViewport(*screen) : cardViewport(*screen,card);
-    Render::renderer()->damageMonitor(monitor);
+    Monitor::Damage::monitor(monitor);
     if (window->m_monitor != monitor)
-        Render::renderer()->damageMonitor(window->m_monitor.lock());
+        Monitor::Damage::monitor(window->m_monitor.lock());
     armMotion();
 }
 
@@ -4284,7 +4285,7 @@ void StageController::Impl::refreshPreviews(bool refreshVisible) {
             if (!screen.flights.empty() || screen.paneTransition || (swipe && swipe->prepared && swipe->monitor == screen.monitor))
                 damage(screen);
             else
-                Render::renderer()->damageBox(sidebar(screen));
+                Monitor::Damage::box(sidebar(screen));
         }
     }
 }
@@ -4536,7 +4537,7 @@ void StageController::Impl::applyVisibility(double progress) {
                 window->sizeAnimation()->warp();
             }
         }
-        if (Render::renderer()) Render::renderer()->damageMonitor(monitor);
+        if (Render::renderer()) Monitor::Damage::monitor(monitor);
     }
     request();
 }

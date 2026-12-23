@@ -5,7 +5,7 @@
 
 #include "overview_controller.hpp"
 
-#include <hyprland/src/config/shared/actions/ConfigActions.hpp>
+#include <hyprland/src/actions/Actions.hpp>
 #include <hyprland/src/fullscreen/FullscreenController.hpp>
 #include <hyprland/src/desktop/state/FocusState.hpp>
 #include <hyprland/src/plugins/PluginAPI.hpp>
@@ -16,7 +16,7 @@
 
 namespace hymission {
 namespace actionHooks {
-using Result = Config::Actions::ActionResult;
+using Result = Actions::ActionResult;
 using FullscreenFn = Result (*)(Fullscreen::eFullscreenMode, bool, std::optional<PHLWINDOW>);
 using FullscreenStateFn = Result (*)(Fullscreen::eFullscreenMode, Fullscreen::eFullscreenMode, bool, std::optional<PHLWINDOW>);
 using WorkspaceFn = Result (*)(const std::string&, bool);
@@ -32,7 +32,7 @@ inline SDispatchResult toDispatch(const Result& result) {
     return result ? SDispatchResult{} : SDispatchResult{.success = false, .error = result.error().message};
 }
 inline Result toAction(const SDispatchResult& result) {
-    return result.success ? Result{} : Config::Actions::actionError(result.error);
+    return result.success ? Result{} : Actions::actionError(result.error);
 }
 
 inline Result fullscreen(Fullscreen::eFullscreenMode mode, bool layoutAware, std::optional<PHLWINDOW> window) {
@@ -50,7 +50,7 @@ inline Result workspace(const std::string& value, bool noFocus) {
         return workspaceOriginal(value, true);
     return toAction(controller->changeWorkspaceDispatcherHook(value));
 }
-static_assert(std::is_same_v<decltype(&workspace), decltype(static_cast<WorkspaceFn>(&Config::Actions::changeWorkspace))>);
+static_assert(std::is_same_v<decltype(&workspace), decltype(static_cast<WorkspaceFn>(&Actions::changeWorkspace))>);
 inline Result workspaceOnMonitor(const std::string& value) {
     return toAction(controller->focusWorkspaceOnCurrentMonitorDispatcherHook(value));
 }
@@ -85,10 +85,10 @@ inline bool install(HANDLE handle, OverviewController* owner) {
         original = reinterpret_cast<std::remove_reference_t<decltype(original)>>(hook->m_original);
         return true;
     };
-    if (attach("fullscreenWindow", "Config::Actions::fullscreenWindow(Fullscreen::eFullscreenMode, bool, std::optional<Hyprutils::Memory::CSharedPointer<Desktop::View::CWindow> >)", &fullscreen, fullscreenOriginal) &&
-        attach("fullscreenWindow", "Config::Actions::fullscreenWindow(Fullscreen::eFullscreenMode, Fullscreen::eFullscreenMode, bool, std::optional<Hyprutils::Memory::CSharedPointer<Desktop::View::CWindow> >)", &fullscreenState, fullscreenStateOriginal) &&
-        attach("changeWorkspace", "Config::Actions::changeWorkspace(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool)", &workspace, workspaceOriginal) &&
-        attach("changeWorkspaceOnCurrentMonitor", "Config::Actions::changeWorkspaceOnCurrentMonitor(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&)", &workspaceOnMonitor, workspaceOnMonitorOriginal))
+    if (attach("fullscreenWindow", "Actions::fullscreenWindow(Fullscreen::eFullscreenMode, bool, std::optional<Hyprutils::Memory::CSharedPointer<Desktop::View::CWindow> >)", &fullscreen, fullscreenOriginal) &&
+        attach("fullscreenWindow", "Actions::fullscreenWindow(Fullscreen::eFullscreenMode, Fullscreen::eFullscreenMode, bool, std::optional<Hyprutils::Memory::CSharedPointer<Desktop::View::CWindow> >)", &fullscreenState, fullscreenStateOriginal) &&
+        attach("changeWorkspace", "Actions::changeWorkspace(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool)", &workspace, workspaceOriginal) &&
+        attach("changeWorkspaceOnCurrentMonitor", "Actions::changeWorkspaceOnCurrentMonitor(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&)", &workspaceOnMonitor, workspaceOnMonitorOriginal))
         return true;
     remove(handle);
     return false;
