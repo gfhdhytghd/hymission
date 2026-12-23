@@ -5,7 +5,7 @@
 
 #include "workspace_key.hpp"
 #include <hyprland/src/desktop/view/window/WindowPresentation.hpp>
-#include <hyprland/src/config/shared/actions/ConfigActions.hpp>
+#include <hyprland/src/actions/Actions.hpp>
 #include "search_child_process.hpp"
 #include "search_focus.hpp"
 #include "deferred_snapshot.hpp"
@@ -129,7 +129,7 @@ class OverviewController {
     void handleWorkspaceChange(PHLWORKSPACE workspace);
     void handleMonitorChange(PHLMONITOR monitor);
     void handleTilesChange();
-    bool                shouldRenderWindowHook(const PHLWINDOW& window, const PHLMONITOR& monitor);
+    bool                shouldRenderWindowHook(const Desktop::View::CWindowPresentation* presentation, const PHLMONITOR& monitor);
     Render::SWindowRenderPresentation effectiveAlphaHook(const Desktop::View::CWindowPresentation* presentation, Render::eSceneMode mode);
     void                borderDrawHook(void* borderDecorationThisptr, const PHLMONITOR& monitor, const float& alpha, const Render::SWindowRenderPresentation& presentation);
     void                customShadowHook(void*, const CBox&, Math::SCornerRadii, float, int, const Config::CGradientValueData&, float, const Render::SWindowRenderPresentation&);
@@ -139,7 +139,7 @@ class OverviewController {
                                                   const Vector2D& projSizeUnscaled, bool fixMisalignedFSV1);
     void                rendererDrawElementHook(void* rendererThisptr, WP<IPassElement> element, const CRegion& damage);
     void                renderLayerHook(void* rendererThisptr, PHLLS layer, PHLMONITOR monitor, const Time::steady_tp& now, bool popups, bool lockscreen, bool workspaceScene);
-    std::optional<Config::Actions::ActionResult> queueNativeFullscreenAction(std::function<Config::Actions::ActionResult()> action);
+    std::optional<Actions::ActionResult> queueNativeFullscreenAction(std::function<Actions::ActionResult()> action);
     [[nodiscard]] SDispatchResult fullscreenDispatcherHook(std::string args);
     [[nodiscard]] SDispatchResult fullscreenStateDispatcherHook(std::string args);
     [[nodiscard]] SDispatchResult changeWorkspaceDispatcherHook(std::string args);
@@ -535,7 +535,7 @@ class OverviewController {
     using SurfaceVisibleRegionFn = CRegion (*)(void*, Render::CRenderContext&, bool&);
     using SurfaceDrawFn = std::vector<UP<IPassElement>> (*)(void*, Render::CRenderContext&);
     using SurfaceBlurNeedsFn = bool (*)(void*, Render::CRenderContext&);
-    using ShouldRenderWindowFn = bool (*)(void*, PHLWINDOW, PHLMONITOR);
+    using ShouldRenderWindowFn = bool (*)(const Desktop::View::CWindowPresentation*, PHLMONITOR);
     using EffectiveAlphaFn = Render::SWindowRenderPresentation (*)(const Desktop::View::CWindowPresentation*, Render::eSceneMode);
     using RendererDrawElementFn = void (*)(void*, Render::CRenderContext&, WP<IPassElement>, const CRegion&);
     using RenderLayerFn = void (*)(void*, Render::CRenderContext&, PHLLS, PHLMONITOR, const Time::steady_tp&, bool, bool, bool);
@@ -1046,7 +1046,7 @@ class OverviewController {
     std::vector<PHLWINDOWREF> m_closePendingWindows;
     bool                      m_postCloseForcedFocusLatched = false;
     std::size_t               m_ignorePostCloseMouseMoveCount = 0;
-    std::function<Config::Actions::ActionResult()> m_postCloseNativeAction;
+    std::function<Actions::ActionResult()> m_postCloseNativeAction;
     PostCloseDispatcher       m_postCloseDispatcher = PostCloseDispatcher::None;
     std::string               m_postCloseDispatcherArgs;
     std::vector<GestureRegistration> m_registeredGestures;

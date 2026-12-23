@@ -1,5 +1,44 @@
 # Hyprland compatibility baseline
 
+## Official `main` `34a02223` (2026-12-23)
+
+- Target: official `hyprwm/Hyprland`
+  `34a022239b08a9b62b02cf1edba0ade660db2e10`; previous lock:
+  `f8f9425637746880df0a23662c4d892e9ed86c6e`.
+- No configuration, default or version changes.
+
+| Upstream change | Adaptation |
+| --- | --- |
+| `60e36a94`: `Config::Actions` moves to `Actions` | Include `actions/Actions.hpp`; rename the C++ uses, the four overview action signatures and the six tiles action signatures. |
+| `d6d05b52`: `visibleOnMonitor` becomes `intersectsMonitor` | Rename the three geometry-only queries. The upstream body is unchanged. `visibleOn` is a different, broader predicate. |
+| `2ffd5cc0`, `af947313`, `937d869c`: `IHyprRenderer::shouldRenderWindow` moves to `CWindowPresentation` and is removed | Hook `CWindowPresentation::visibleOn(PHLMONITOR) const`. The thunk takes the presentation and recovers the window from `m_window.m_self`. The upstream body is the old one moved, and the overview filtering is unchanged. `HYMISSION_NATIVE_HOOK_ABI` covers the new signature. |
+| `e93f3d33`, `faf51818`, `36b4aa1d`: damage API leaves the renderer | Use `Monitor::Damage::monitor` / `box` from `output/Damage.hpp`. The bodies are equivalent. |
+
+Hook review of `f8f94256..34a02223`:
+
+- The disassembly has 10 direct external calls to `visibleOn`, so its callers
+  reach the hooked entry instead of an inlined copy.
+- The hooked action, unified workspace swipe, `changeWorkspace` and focus paths
+  change only in namespaces, includes, damage calls and where the keybind
+  invocation and submap state is stored.
+- `tools/verify_dev_hooks.py` now also audits the direct Stage and native
+  fixture lookups and the mangled fixture symbol.
+
+Results against the exact Release build of that revision:
+
+- `plugin-build.sh --trusted`: build and CTest passed; 20 of 21 tests ran,
+  `hymission-hook-aarch64-test` is skipped on x86_64.
+- `tools/verify_dev_hooks.py`: 50 signature checks, 51 lookups with 45 unique
+  targets, 41 exact tiles symbols and one mangled fixture symbol passed.
+- No compiled source depends on `/usr/include/hyprland`.
+- `plugin-smoke.sh` with two `hymission:toggle` calls: load, both dispatches and
+  unload passed (`SMOKE PASS`).
+- `nix build .#hymission` with the updated lock passed. Its sandbox also skips the two
+  GL render tests, which ran and passed in the build above.
+
+Not verified: a live session, including the visual result of overview
+filtering, closing windows, drag and drop, and screen sharing during overview.
+
 ## Official `main` `eccffbcc` (2026-12-14, PR #61)
 
 - Target: official `hyprwm/Hyprland` `eccffbcc7508c351340039a99eb9350608ef154b` (aquamarine `409a2438`).

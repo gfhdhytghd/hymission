@@ -21,6 +21,7 @@
 #include <hyprland/src/desktop/state/GlobalWindowController.hpp>
 #include <hyprland/src/state/workspace/State.hpp>
 #include <hyprland/src/state/workspace/Resolver.hpp>
+#include <hyprland/src/output/Damage.hpp>
 #include <hyprland/src/output/Monitor.hpp>
 #include <hyprland/src/desktop/view/window/Window.hpp>
 #include <hyprland/src/desktop/view/window/WindowPresentation.hpp>
@@ -34,7 +35,7 @@
 #include <hyprland/src/input/InputManager.hpp>
 #include <hyprland/src/seat/SeatManager.hpp>
 #include <hyprland/src/fullscreen/FullscreenController.hpp>
-#include <hyprland/src/config/shared/actions/ConfigActions.hpp>
+#include <hyprland/src/actions/Actions.hpp>
 extern "C" {
 #include <lua.h>
 #include <lauxlib.h>
@@ -426,7 +427,7 @@ int window(lua_State* L) {
         if (window->isFloating()) window->layoutTarget()->space()->algorithm()->setTargetGeom(geometry,window->layoutTarget());
         else window->layoutTarget()->setPositionGlobal(geometry);
         window->positionAnimation()->warp(); window->sizeAnimation()->warp();
-        Render::renderer()->damageMonitor(window->m_monitor.lock());
+        Monitor::Damage::monitor(window->m_monitor.lock());
     } else if (action=="assert-hit") {
         const Vector2D point{luaL_checknumber(L,3),luaL_checknumber(L,4)};
         const auto hit=Desktop::viewState()->hitTest().windowAt(point,Desktop::View::ALLOW_FLOATING | Desktop::View::RESERVED_EXTENTS | Desktop::View::INPUT_EXTENTS);
@@ -434,7 +435,7 @@ int window(lua_State* L) {
     } else if (action=="layout-fullscreen") {
         Fullscreen::controller()->setFullscreenMode(window,Fullscreen::FSMODE_FULLSCREEN,Fullscreen::FSMODE_FULLSCREEN,true);
     } else if (action=="internal-fullscreen" || action=="layout-internal-fullscreen") {
-        const auto result=Config::Actions::fullscreenWindow(Fullscreen::FSMODE_FULLSCREEN,Fullscreen::FSMODE_NONE,action=="layout-internal-fullscreen",window);
+        const auto result=Actions::fullscreenWindow(Fullscreen::FSMODE_FULLSCREEN,Fullscreen::FSMODE_NONE,action=="layout-internal-fullscreen",window);
         if (!result) return luaL_error(L,"native internal fullscreen action failed");
     } else if (action=="focus") Desktop::focusState()->fullWindowFocus(window,Desktop::FOCUS_REASON_KEYBIND);
     else if (action=="reset_width") {
@@ -447,11 +448,11 @@ int window(lua_State* L) {
         const auto mode=action=="fullscreen"?Fullscreen::FSMODE_FULLSCREEN:action=="maximize"?Fullscreen::FSMODE_MAXIMIZED:Fullscreen::FSMODE_NONE;
         Fullscreen::controller()->setFullscreenMode(window,mode,mode,false);
     } else if (action=="float" || action=="tile") {
-        auto result=Config::Actions::floatWindow(action=="float"?Config::Actions::TOGGLE_ACTION_ENABLE:Config::Actions::TOGGLE_ACTION_DISABLE,window);
+        auto result=Actions::floatWindow(action=="float"?Actions::TOGGLE_ACTION_ENABLE:Actions::TOGGLE_ACTION_DISABLE,window);
         if (!result) return luaL_error(L,"native float operation failed");
     } else if (action=="pin" || action=="unpin") {
-        auto result=Config::Actions::floatWindow(Config::Actions::TOGGLE_ACTION_ENABLE,window);
-        if (result) result=Config::Actions::pinWindow(action=="pin"?Config::Actions::TOGGLE_ACTION_ENABLE:Config::Actions::TOGGLE_ACTION_DISABLE,window);
+        auto result=Actions::floatWindow(Actions::TOGGLE_ACTION_ENABLE,window);
+        if (result) result=Actions::pinWindow(action=="pin"?Actions::TOGGLE_ACTION_ENABLE:Actions::TOGGLE_ACTION_DISABLE,window);
         if (!result) return luaL_error(L,"native pin operation failed");
     } else return luaL_error(L,"unknown test window action");
     return 0;
@@ -571,7 +572,7 @@ APICALL EXPORT std::string PLUGIN_API_VERSION() { return HYPRLAND_API_VERSION; }
 APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
     fixtureHandle=handle;
     captureDamageListener=Event::bus()->m_events.render.preChecks.listen([](PHLMONITOR monitor) {
-        if (recordingFrames && captureFullDamage && (captureMonitor.empty() || captureMonitor==monitor->m_name)) Render::renderer()->damageMonitor(monitor);
+        if (recordingFrames && captureFullDamage && (captureMonitor.empty() || captureMonitor==monitor->m_name)) Monitor::Damage::monitor(monitor);
     });
     frameListener=Event::bus()->m_events.render.stage.listen([](Event::SRenderStageEvent event) { frameProfile.stage(event);
         // A partial workbuffer is undefined outside damage. Read the completed
