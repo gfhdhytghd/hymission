@@ -67,6 +67,7 @@
       ],
       "sync_into": [
         "hyprland-master",
+        "my-hyprland-master",
         "omarchy-marketplace"
       ]
     },
