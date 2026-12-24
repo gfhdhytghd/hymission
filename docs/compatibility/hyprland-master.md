@@ -1,5 +1,22 @@
 # Hyprland compatibility baseline
 
+## Official `main` `350939a4` (2026-12-24)
+
+- Target: official `hyprwm/Hyprland`
+  `350939a4466d684e1f437ecd3e18691e34b5bfb5`; previous lock:
+  `34a022239b08a9b62b02cf1edba0ade660db2e10`.
+- No source, configuration, default or version changes. Lock bump only.
+- `34a02223..350939a4` changes `protocols/core/Compositor.cpp` and
+  `xwayland/XWayland.hpp` only; no hooked function or looked-up symbol moved.
+
+Results against the exact Release build of that revision:
+
+- `plugin-build.sh --trusted`: build and CTest passed; 20 of 21 tests ran,
+  `hymission-hook-aarch64-test` is skipped on x86_64 (also skipped at `34a02223`).
+- `tools/verify_dev_hooks.py --hyprland`: 52 signature checks, 53 lookups,
+  41 tiles symbols and 1 fixture symbol pass.
+- `plugin-smoke.sh`: `hymission:toggle` twice, unload: PASS.
+
 ## Official `main` `34a02223` (2026-12-23)
 
 - Target: official `hyprwm/Hyprland`
