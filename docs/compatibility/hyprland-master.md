@@ -1,5 +1,24 @@
 # Hyprland compatibility baseline
 
+## Official `main` `eb2e2064` (2026-12-25)
+
+- Target: official `hyprwm/Hyprland`
+  `eb2e20647629e210ea5e8add5a05ebc103a3fdd8`; previous lock:
+  `350939a4466d684e1f437ecd3e18691e34b5bfb5`.
+- No source, configuration, default or version changes. Lock bump only.
+- `350939a4..eb2e2064` changes `layout/supplementary/DragController.cpp`,
+  `protocols/Viewporter.cpp`, `protocols/core/Compositor.cpp` and
+  `protocols/types/SurfaceState.cpp` only; no hooked function or looked-up
+  symbol moved.
+
+Results against the exact Release build of that revision:
+
+- `plugin-build.sh --trusted`: build and CTest passed; 20 of 21 tests ran,
+  `hymission-hook-aarch64-test` is skipped on x86_64 (also skipped at `350939a4`).
+- `tools/verify_dev_hooks.py --hyprland`: 52 signature checks, 53 lookups,
+  41 tiles symbols and 1 fixture symbol pass.
+- `plugin-smoke.sh`: `hymission:toggle` twice, unload: PASS.
+
 ## Official `main` `350939a4` (2026-12-24)
 
 - Target: official `hyprwm/Hyprland`
