@@ -1,5 +1,23 @@
 # Hyprland compatibility baseline
 
+## Official `main` `27833b41` (2026-12-26)
+
+- Target: official `hyprwm/Hyprland`
+  `27833b41fc76b837337a961d79a34126ba19267d`; previous lock:
+  `eb2e20647629e210ea5e8add5a05ebc103a3fdd8`.
+- No source, configuration, default or version changes. Lock bump only.
+- `eb2e2064..27833b41` moves `helpers/SystemInfo` to `ipc/s1/SystemInfo`,
+  adds `ipc/s1/SystemFingerprint.cpp` and updates the flake inputs
+  (aquamarine `2148de7e`); no hooked function or looked-up symbol moved.
+
+Results against the exact Release build of that revision:
+
+- `plugin-build.sh --trusted`: build and CTest passed; 20 of 21 tests ran,
+  `hymission-hook-aarch64-test` is skipped on x86_64 (also skipped at `eb2e2064`).
+- `tools/verify_dev_hooks.py --hyprland`: 52 signature checks, 53 lookups,
+  41 tiles symbols and 1 fixture symbol pass.
+- `plugin-smoke.sh`: `hymission:toggle` twice, unload: PASS.
+
 ## Official `main` `eb2e2064` (2026-12-25)
 
 - Target: official `hyprwm/Hyprland`
