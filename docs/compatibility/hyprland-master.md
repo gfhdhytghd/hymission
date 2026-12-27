@@ -1,5 +1,24 @@
 # Hyprland compatibility baseline
 
+## Official `main` `264cd9e6` (2026-12-27)
+
+- Target: official `hyprwm/Hyprland`
+  `264cd9e680cbdf243ba23946e6e56c5574e21d93`; previous lock:
+  `27833b41fc76b837337a961d79a34126ba19267d`.
+- No source, configuration, default or version changes. Lock bump only.
+- `27833b41..264cd9e6` adds a `std::optional` check for the `gaps_out`
+  workspace rule in `src/input/Touch.cpp` plus a hyprtester case; flake
+  inputs are unchanged (aquamarine `2148de7e`); no hooked function or
+  looked-up symbol moved.
+
+Results against the exact Release build of that revision:
+
+- `plugin-build.sh --trusted`: build and CTest passed; 20 of 21 tests ran,
+  `hymission-hook-aarch64-test` is skipped on x86_64 (also skipped at `27833b41`).
+- `tools/verify_dev_hooks.py --hyprland`: 52 signature checks, 53 lookups,
+  41 tiles symbols and 1 fixture symbol pass.
+- `plugin-smoke.sh`: `hymission:toggle` twice, unload: PASS.
+
 ## Official `main` `27833b41` (2026-12-26)
 
 - Target: official `hyprwm/Hyprland`
