@@ -1,5 +1,26 @@
 # Hyprland compatibility baseline
 
+## Official `main` `5e214326` (2026-12-30)
+
+- Target: official `hyprwm/Hyprland`
+  `5e2143268398081cdd8f58f135f171b109afad65`; previous lock:
+  `264cd9e680cbdf243ba23946e6e56c5574e21d93`.
+- No source, configuration, default or version changes. Lock bump only.
+- `264cd9e6..5e214326` adds `input:touchpad:tap_and_drag_max_fingers`, a
+  SIGHUP handler (`CCompositor::m_hupSigSource`), `CMonitor::m_activeCMType`
+  for hyprctl, viewport-offset damage in `WLSurface`, and raises the libinput
+  minimum to 1.33; flake inputs bump hyprgraphics, hyprtoolkit,
+  hyprtoolkit-lua and nixpkgs (aquamarine stays `2148de7e`); no hooked
+  function or looked-up symbol moved.
+
+Results against the exact Release build of that revision:
+
+- `plugin-build.sh --trusted`: build and CTest passed; 20 of 21 tests ran,
+  `hymission-hook-aarch64-test` is skipped on x86_64 (also skipped at `264cd9e6`).
+- `tools/verify_dev_hooks.py --hyprland`: 52 signature checks, 53 lookups,
+  41 tiles symbols and 1 fixture symbol pass.
+- `plugin-smoke.sh`: `hymission:toggle` twice, unload: PASS.
+
 ## Official `main` `264cd9e6` (2026-12-27)
 
 - Target: official `hyprwm/Hyprland`

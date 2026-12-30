@@ -1,6 +1,6 @@
 #pragma once
 #include <string_view>
-// Exact development signatures for Hyprland 264cd9e6. No prefix matching.
+// Exact development signatures for Hyprland 5e214326. No prefix matching.
 namespace hymission::tiles::symbols {
 inline std::string_view lookup(std::string_view key) {
     if (key == "recheckWorkArea") return "Layout::CSpace::recheckWorkArea()";
