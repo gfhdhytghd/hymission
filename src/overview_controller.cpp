@@ -322,7 +322,9 @@ constexpr auto   CAPTURE_INPUT_SUPPRESS_TIMEOUT = std::chrono::seconds(10);
 constexpr auto   PICK_LABEL_PREFIX_TIMEOUT = std::chrono::milliseconds(1500);
 constexpr auto   MISSION_CONTROL_WORKSPACE_NAME = "Mission Control";
 constexpr auto   MISSION_CONTROL_HIDDEN_WORKSPACE_PREFIX = "__hymission_hidden__:";
-constexpr auto   HYPRBARS_PASS_ELEMENT_NAME = "CBarPassElement";
+// Official hyprbars, and Omarchy's titlebars plugin, which registers itself as
+// "hyprbars" but draws its floating-window bars with its own pass element.
+constexpr std::string_view HYPRBARS_PASS_ELEMENT_NAMES[] = {"CBarPassElement", "COmarchyFloatingBarPassElement"};
 constexpr auto   HYPRGLASS_PASS_ELEMENT_NAME = "CGlassPassElement";
 OverviewController* g_controller = nullptr;
 
@@ -5417,7 +5419,7 @@ bool OverviewController::shouldSuppressHyprbarsPassElement(IPassElement* element
         return false;
 
     const auto* const passName = element->passName();
-    if (!passName || std::string_view(passName) != HYPRBARS_PASS_ELEMENT_NAME)
+    if (!passName || std::ranges::find(HYPRBARS_PASS_ELEMENT_NAMES, std::string_view(passName)) == std::ranges::end(HYPRBARS_PASS_ELEMENT_NAMES))
         return false;
 
     const auto monitor = renderContext().m_data.pMonitor.lock();
