@@ -100,6 +100,9 @@
 #include <hyprland/src/input/UnifiedWorkspaceSwipeGesture.hpp>
 #include <hyprland/src/protocols/core/Compositor.hpp>
 #include <hyprland/src/protocols/LayerShell.hpp>
+#define private public
+#include <hyprland/src/render/ElementRenderer.hpp>
+#undef private
 #include <hyprland/src/render/GLRenderer.hpp>
 #include <hyprland/src/render/OpenGL.hpp>
 #include <hyprland/src/render/Renderer.hpp>
@@ -2262,14 +2265,13 @@ void hkGroupBarDraw(void* groupBarDecorationThisptr, Render::CRenderContext& ctx
     g_controller->groupBarDrawHook(groupBarDecorationThisptr, monitor, alpha, presentation);
 }
 
-void hkCalculateUVForSurface(void* rendererThisptr, Render::CRenderContext& ctx, PHLWINDOW window, SP<CWLSurfaceResource> surface, PHLMONITOR monitor, bool main, const Vector2D& projSize,
-                             const Vector2D& projSizeUnscaled, bool fixMisalignedFSV1) {
+void hkCalculateUVForSurface(Render::IElementRenderer*, Render::CRenderContext& ctx, PHLWINDOW window, SP<CWLSurfaceResource> surface, PHLMONITOR monitor, bool main,
+                             const Vector2D& projSize, bool fixMisalignedFSV1) {
     RenderContextScope contextScope{ctx};
     if (!g_controller)
         return;
 
-    (void)rendererThisptr;
-    g_controller->calculateUVForSurfaceHook(window, std::move(surface), monitor, main, projSize, projSizeUnscaled, fixMisalignedFSV1);
+    g_controller->calculateUVForSurfaceHook(window, std::move(surface), monitor, main, projSize, fixMisalignedFSV1);
 }
 
 void hkRendererDrawElement(void* rendererThisptr, Render::CRenderContext& ctx, WP<IPassElement> element, const CRegion& damage) {
@@ -4734,7 +4736,7 @@ void OverviewController::groupBarDrawHook(void* groupBarDecorationThisptr, const
 }
 
 void OverviewController::calculateUVForSurfaceHook(const PHLWINDOW& window, SP<CWLSurfaceResource> surface, const PHLMONITOR& monitor, bool main, const Vector2D& projSize,
-                                                   const Vector2D& projSizeUnscaled, bool fixMisalignedFSV1) {
+                                                   bool fixMisalignedFSV1) {
     if (!m_calculateUVForSurfaceOriginal)
         return;
 
@@ -4742,17 +4744,16 @@ void OverviewController::calculateUVForSurfaceHook(const PHLWINDOW& window, SP<C
         const auto logical = surface->m_current.viewport.hasDestination ? surface->m_current.viewport.destination :
             surface->m_current.viewport.hasSource ? surface->m_current.viewport.source.size() : surface->m_current.size;
         m_calculateUVForSurfaceOriginal(Render::renderer()->elementRenderer().get(), renderContext(), window, std::move(surface), monitor, main,
-                                       (logical * monitor->m_scale).round(), logical, false);
+                                       (logical * monitor->m_scale).round(), false);
         return;
     }
 
     if (nativeWindowRenderActive()) {
-        m_calculateUVForSurfaceOriginal(Render::renderer()->elementRenderer().get(), renderContext(), window, std::move(surface), monitor, main, projSize, projSizeUnscaled, fixMisalignedFSV1);
+        m_calculateUVForSurfaceOriginal(Render::renderer()->elementRenderer().get(), renderContext(), window, std::move(surface), monitor, main, projSize, fixMisalignedFSV1);
         return;
     }
 
     Vector2D adjustedProjSize = projSize;
-    Vector2D adjustedProjSizeUnscaled = projSizeUnscaled;
     bool     adjusted = false;
 
     if (isVisible() && window && surface && monitor && ownsMonitor(monitor) && shouldApplyOverviewTransform(window) && previewMonitorForWindow(window) == monitor &&
@@ -4760,27 +4761,24 @@ void OverviewController::calculateUVForSurfaceHook(const PHLWINDOW& window, SP<C
         const auto expected = expectedSurfaceSizeForUV(window, surface, monitor, main);
         if (expected && (projSize.x + 1.0 < expected->x || projSize.y + 1.0 < expected->y)) {
             adjustedProjSize = *expected;
-            if (monitor->m_scale > 0.0)
-                adjustedProjSizeUnscaled = *expected / monitor->m_scale;
             adjusted = true;
         }
 
         if (debugSurfaceLogsEnabled()) {
             std::ostringstream out;
-            out << "[hymission] uv " << debugWindowLabel(window) << " main=" << main << " proj=" << vectorToString(projSize)
-                << " projUnscaled=" << vectorToString(projSizeUnscaled);
+            out << "[hymission] uv " << debugWindowLabel(window) << " main=" << main << " proj=" << vectorToString(projSize);
             if (expected)
                 out << " expected=" << vectorToString(*expected);
             else
                 out << " expected=<none>";
             if (adjusted)
-                out << " adjustedProj=" << vectorToString(adjustedProjSize) << " adjustedProjUnscaled=" << vectorToString(adjustedProjSizeUnscaled);
+                out << " adjustedProj=" << vectorToString(adjustedProjSize);
             out << " fixMisaligned=" << fixMisalignedFSV1;
             debugSurfaceLog(out.str());
         }
     }
 
-    m_calculateUVForSurfaceOriginal(Render::renderer()->elementRenderer().get(), renderContext(), window, std::move(surface), monitor, main, adjustedProjSize, adjustedProjSizeUnscaled, fixMisalignedFSV1);
+    m_calculateUVForSurfaceOriginal(Render::renderer()->elementRenderer().get(), renderContext(), window, std::move(surface), monitor, main, adjustedProjSize, fixMisalignedFSV1);
 }
 
 void OverviewController::rendererDrawElementHook(void* rendererThisptr, WP<IPassElement> element, const CRegion& damage) {
@@ -8041,6 +8039,7 @@ bool OverviewController::installHooks() {
     HYMISSION_NATIVE_HOOK_ABI(CustomShadowFn, Render::GL::CHyprGLRenderer, Render::GL::CHyprGLRenderer, drawShadow);
     static_assert(std::is_same_v<BorderDrawFn, decltype(&hkBorderDraw)>);
     static_assert(std::is_same_v<CalculateUVForSurfaceFn, decltype(&hkCalculateUVForSurface)>);
+    HYMISSION_NATIVE_HOOK_ABI(CalculateUVForSurfaceFn, Render::IElementRenderer, Render::IElementRenderer, calculateUVForSurface);
     static_assert(std::is_same_v<WorkspaceSwipeBeginFn, decltype(&hkWorkspaceSwipeBegin)>);
     static_assert(std::is_same_v<WorkspaceSwipeUpdateFn, decltype(&hkWorkspaceSwipeUpdate)>);
     static_assert(std::is_same_v<WorkspaceSwipeEndFn, decltype(&hkWorkspaceSwipeEnd)>);
@@ -8163,7 +8162,7 @@ bool OverviewController::installHooks() {
     }
 
     if (!hookFunction("calculateUVForSurface",
-                      std::vector<std::string>{"Render::IElementRenderer::calculateUVForSurface(Render::CRenderContext&, Hyprutils::Memory::CSharedPointer<Desktop::View::CWindow>, Hyprutils::Memory::CSharedPointer<CWLSurfaceResource>, Hyprutils::Memory::CSharedPointer<Monitor::CMonitor>, bool, Hyprutils::Math::Vector2D const&, Hyprutils::Math::Vector2D const&, bool)", "CHyprRenderer::calculateUVForSurface("},
+                      "Render::IElementRenderer::calculateUVForSurface(Render::CRenderContext&, Hyprutils::Memory::CSharedPointer<Desktop::View::CWindow>, Hyprutils::Memory::CSharedPointer<CWLSurfaceResource>, Hyprutils::Memory::CSharedPointer<Monitor::CMonitor>, bool, Hyprutils::Math::Vector2D const&, bool)",
                       m_calculateUVForSurfaceHook, hooks::target(&hkCalculateUVForSurface))) {
         return initFailed("[hymission] failed to hook calculateUVForSurface");
     }

@@ -77,6 +77,10 @@
 #include "overview_controller.hpp"
 #undef private
 
+#define private public
+#include <hyprland/src/render/ElementRenderer.hpp>
+#undef private
+
 #include <hyprland/src/layout/algorithm/Algorithm.hpp>
 #include <hyprland/src/layout/supplementary/WorkspaceAlgoMatcher.hpp>
 
@@ -392,7 +396,7 @@ struct StageController::Impl {
     using ShouldBlurFn = bool (*)(const Desktop::View::CWindow*, const Render::SWindowRenderPresentation&);
     using SurfaceBoxFn = CBox (*)(CSurfacePassElement*);
     using SurfaceVisibleFn = CRegion (*)(CSurfacePassElement*, Render::CRenderContext&, bool&);
-    using SurfaceUVFn = void (*)(void*, Render::CRenderContext&, PHLWINDOW, SP<CWLSurfaceResource>, PHLMONITOR, bool, const Vector2D&, const Vector2D&, bool);
+    using SurfaceUVFn = void (*)(Render::IElementRenderer*, Render::CRenderContext&, PHLWINDOW, SP<CWLSurfaceResource>, PHLMONITOR, bool, const Vector2D&, bool);
     using AddPassFn = void (*)(Render::CRenderContext&, UP<IPassElement>&&);
     using WorkspaceAnimationFn = void (*)(PHLWORKSPACE, Animation::Workspace::eAnimationType, bool, bool, std::optional<std::string>);
     using ChangeWorkspaceFn = void (*)(Monitor::CMonitor*, const PHLWORKSPACE&, Monitor::eWorkspaceChangeProps);
@@ -879,21 +883,20 @@ struct StageController::Impl {
         cancel = false;
         return CRegion{surfaceBoxThunk(element).scale(element->m_data.pMonitor->m_scale).round()};
     }
-    static void surfaceUVThunk(void* renderer, Render::CRenderContext& ctx, PHLWINDOW window, SP<CWLSurfaceResource> surface, PHLMONITOR monitor, bool main,
-                               const Vector2D& projected, const Vector2D& unscaled, bool misaligned) {
+    static void surfaceUVThunk(Render::IElementRenderer* renderer, Render::CRenderContext& ctx, PHLWINDOW window, SP<CWLSurfaceResource> surface, PHLMONITOR monitor, bool main,
+                               const Vector2D& projected, bool misaligned) {
         RenderContextScope contextScope{ctx};
         auto* self = instance;
         auto size = projected;
-        auto logical = unscaled;
         if (self->surfaceTransform && surface && monitor) {
             // Scaling a preview is not a client resize: retain the complete
             // committed viewport instead of native resize-time UV cropping.
-            logical = surface->m_current.viewport.hasDestination ? surface->m_current.viewport.destination :
+            const auto logical = surface->m_current.viewport.hasDestination ? surface->m_current.viewport.destination :
                 surface->m_current.viewport.hasSource ? surface->m_current.viewport.source.size() : surface->m_current.size;
             size = (logical * monitor->m_scale).round();
             misaligned = false;
         }
-        reinterpret_cast<SurfaceUVFn>(self->surfaceUVHook->m_original)(renderer, ctx, window, std::move(surface), monitor, main, size, logical, misaligned);
+        reinterpret_cast<SurfaceUVFn>(self->surfaceUVHook->m_original)(renderer, ctx, window, std::move(surface), monitor, main, size, misaligned);
     }
     static void renderWindowThunk(Render::IHyprRenderer* renderer, Render::CRenderContext& ctx, PHLWINDOW window, PHLMONITOR monitor, const Render::SWindowRenderPresentation& presentation, const Time::steady_tp& time,
                                   bool decorate, Render::eRenderPassMode mode, bool ignorePosition, bool standalone) {
@@ -1390,6 +1393,7 @@ bool StageController::Impl::installHooks() {
     static_assert(std::is_same_v<SurfaceBoxFn, decltype(&surfaceBoxThunk)>);
     static_assert(std::is_same_v<SurfaceVisibleFn, decltype(&surfaceVisibleThunk)>);
     static_assert(std::is_same_v<SurfaceUVFn, decltype(&surfaceUVThunk)>);
+    HYMISSION_NATIVE_HOOK_ABI(SurfaceUVFn, Render::IElementRenderer, Render::IElementRenderer, calculateUVForSurface);
     static_assert(std::is_same_v<AddPassFn, decltype(&addPassThunk)>);
     static_assert(std::is_same_v<WorkspaceAnimationFn, decltype(&workspaceAnimationThunk)>);
     HYMISSION_NATIVE_HOOK_ABI(ChangeWorkspaceFn, Monitor::CMonitor, Monitor::CMonitor, changeWorkspace);
@@ -1422,7 +1426,7 @@ bool StageController::Impl::installHooks() {
     const auto rounding = find("rounding", "Desktop::View::CWindowPresentation::rounding()");
     const auto surfaceBox = find("getTexBox", "CSurfacePassElement::getTexBox()");
     const auto surfaceVisible = find("visibleRegion", "CSurfacePassElement::visibleRegion(Render::CRenderContext&, bool&)");
-    const auto surfaceUV = find("calculateUVForSurface", "Render::IElementRenderer::calculateUVForSurface(Render::CRenderContext&, Hyprutils::Memory::CSharedPointer<Desktop::View::CWindow>, Hyprutils::Memory::CSharedPointer<CWLSurfaceResource>, Hyprutils::Memory::CSharedPointer<Monitor::CMonitor>, bool, Hyprutils::Math::Vector2D const&, Hyprutils::Math::Vector2D const&, bool)");
+    const auto surfaceUV = find("calculateUVForSurface", "Render::IElementRenderer::calculateUVForSurface(Render::CRenderContext&, Hyprutils::Memory::CSharedPointer<Desktop::View::CWindow>, Hyprutils::Memory::CSharedPointer<CWLSurfaceResource>, Hyprutils::Memory::CSharedPointer<Monitor::CMonitor>, bool, Hyprutils::Math::Vector2D const&, bool)");
     const auto addPass = find("addPassElement", "Render::IHyprRenderer::addPassElement(Render::CRenderContext&, Hyprutils::Memory::CUniquePointer<IPassElement>&&)");
     const auto fadeouts = find("renderFadeouts", "Render::IHyprRenderer::renderFadeouts(Render::CRenderContext&, Hyprutils::Memory::CSharedPointer<Monitor::CMonitor>, Desktop::eFadeoutPlane, Hyprutils::Memory::CSharedPointer<Workspace::CHLWorkspace>)");
     const auto workspaceAnimation = find("startAnimation", "Animation::Workspace::startAnimation(Hyprutils::Memory::CSharedPointer<Workspace::CHLWorkspace>, Animation::Workspace::eAnimationType, bool, bool, std::optional<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > >)");

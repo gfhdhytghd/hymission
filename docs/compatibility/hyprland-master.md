@@ -1,5 +1,27 @@
 # Hyprland compatibility baseline
 
+## Official `main` `87679d0f` (2027-01-02)
+
+- Target: official `hyprwm/Hyprland`
+  `87679d0f2626d85a2eb361585aeaa43e21bc3e8f`; previous lock:
+  `5e2143268398081cdd8f58f135f171b109afad65`.
+- `5e214326..87679d0f` removes `projSizeUnscaled` from
+  `Render::IElementRenderer::calculateUVForSurface`, which now calls
+  `Monitor::calculateSurfaceUV`. Overview and Stage use the new hook signature
+  and retain their existing projected-size adjustments. Both thunks have
+  `HYMISSION_NATIVE_HOOK_ABI` checks against the upstream declaration.
+
+Results against the exact Release build of that revision:
+
+- `build-codex` (CMake/Ninja): Release build passed. CTest passed 20 tests and
+  skipped `hymission-hook-aarch64-test` on x86_64. The software rendering tests
+  ran with `LP_NUM_THREADS=2` and a temporary Mesa shader cache.
+- `tools/verify_dev_hooks.py --hyprland` with `build-codex/hook-abi-flags.rsp`:
+  52 signature checks, 53 lookups resolving to 47 unique targets, 41 exact Tiles
+  symbols and 1 fixture symbol pass. Both UV lookups resolve the new signature.
+  The other audited exports match `5e214326`.
+- Validation scope: offline build, tests and symbol audit.
+
 ## Official `main` `5e214326` (2026-12-30)
 
 - Target: official `hyprwm/Hyprland`
